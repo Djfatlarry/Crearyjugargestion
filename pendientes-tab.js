@@ -1,0 +1,294 @@
+/* Pestaña "Pendientes" de la app de gestión de Crear y Jugar.
+ *
+ * Se suma a la app con una sola línea, antes de </body> en el index.html de Netlify:
+ *   <script src="https://crearyjugargestion.onrender.com/pendientes/tab.js"></script>
+ *
+ * Agrega el botón "Pendientes" en la barra de pestañas y su vista. La primera vez pide quién es
+ * (María Elena, Carlos o Pablo) y la clave (la misma del Estudio). Todo se guarda en este dispositivo.
+ */
+(function () {
+  if (window.__cyjPendientes) return;
+  window.__cyjPendientes = true;
+
+  const PERSONAS = ['María Elena', 'Carlos', 'Pablo'];
+  const CFG_KEY = 'cyj_pendientes_cfg_v1';
+  const ORIGEN_SCRIPT = (() => {
+    try { return new URL(document.currentScript.src).origin; } catch { return ''; }
+  })();
+
+  const leerCfg = () => { try { return JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch { return {}; } };
+  const guardarCfg = (c) => { try { localStorage.setItem(CFG_KEY, JSON.stringify(c)); } catch {} };
+  let cfg = leerCfg();
+  let vista = 'abiertos';
+  let datos = null;
+  let ocupado = false;
+
+  const servidor = () => (localStorage.getItem('cyj_backend_url_v1') || ORIGEN_SCRIPT || '').replace(/\/$/, '');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const urlSegura = (u) => (/^https:\/\//.test(String(u || '')) ? esc(u) : '');
+  const pesos = (n) => '$' + Math.round(Number(n) || 0).toLocaleString('es-AR');
+  const cuando = (iso) => iso ? new Date(iso).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+
+  const NOMBRES_CAMPO = {
+    precio_venta: 'Precio de venta', precio_costo: 'Precio de costo', stock: 'Stock', peso: 'Peso', ancho: 'Ancho',
+    alto: 'Alto', profundidad: 'Profundidad', edad_min: 'Edad desde', edad_max: 'Edad hasta', descripcion: 'Descripción',
+    categoria: 'Categoría', categoria_grande: 'Categoría general', tags: 'Etiquetas',
+  };
+  const mostrarValor = (campo, v) => {
+    if (v === null || v === undefined || v === '') return '(vacío)';
+    if (campo === 'precio_venta' || campo === 'precio_costo') return pesos(v);
+    return String(v);
+  };
+
+  async function api(ruta, { metodo = 'GET', body, form } = {}) {
+    const headers = { 'x-admin-key': cfg.clave || '' };
+    if (body) headers['Content-Type'] = 'application/json';
+    const r = await fetch(servidor() + ruta, { method: metodo, headers, body: form || (body ? JSON.stringify(body) : undefined) });
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('La clave no es correcta. Tocá "Cambiar de persona" para revisarla.');
+    if (!r.ok || data.ok === false) throw new Error(data.error || 'No pude conectarme con el servidor. Probá de nuevo en un rato.');
+    return data;
+  }
+
+  function aviso(msg) {
+    if (typeof window.showToast === 'function') window.showToast(msg);
+    else alert(msg);
+  }
+
+  // ── Estilos (usan los colores de la app, con valores por si faltan) ──
+  const css = document.createElement('style');
+  css.textContent = `
+    #view-pendientes .pd-card{background:var(--surface,#fff);border:1px solid var(--line,#E4E0F0);border-radius:var(--radius-lg,18px);padding:1.1rem 1.2rem;margin-bottom:12px;box-shadow:var(--shadow-card,none);}
+    #view-pendientes .pd-top{display:flex;gap:12px;align-items:flex-start;}
+    #view-pendientes .pd-img{width:72px;height:72px;border-radius:12px;object-fit:cover;flex-shrink:0;background:var(--purple-pale,#F7F6FC);}
+    #view-pendientes .pd-tit{font-weight:800;font-size:15.5px;color:var(--purple-dark,#52486C);margin-bottom:4px;}
+    #view-pendientes .pd-det{font-size:13.5px;color:var(--ink-soft,#6B6478);line-height:1.5;}
+    #view-pendientes .pd-tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.02em;color:var(--purple-dark,#52486C);background:var(--purple-light,#EFEDF8);border-radius:20px;padding:2px 9px;margin-bottom:6px;}
+    #view-pendientes .pd-cambios{margin-top:10px;font-size:14px;}
+    #view-pendientes .pd-cambios div{display:flex;gap:6px;flex-wrap:wrap;padding:3px 0;}
+    #view-pendientes .pd-viejo{color:var(--ink-soft,#6B6478);text-decoration:line-through;}
+    #view-pendientes .pd-nuevo{font-weight:800;color:var(--mint-dark,#3D7E73);}
+    #view-pendientes .pd-acc{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;}
+    #view-pendientes .pd-btn{flex:1;min-width:92px;padding:12px 10px;font-size:15px;font-weight:800;border:none;border-radius:var(--radius-md,12px);cursor:pointer;font-family:inherit;}
+    #view-pendientes .pd-si{background:var(--mint-dark,#3D7E73);color:#fff;}
+    #view-pendientes .pd-no{background:var(--peach,#F7D5C4);color:var(--coral-dark,#A8543B);}
+    #view-pendientes .pd-desp{background:var(--purple-light,#EFEDF8);color:var(--purple-dark,#52486C);}
+    #view-pendientes .pd-btn:disabled{opacity:.5;cursor:default;}
+    #view-pendientes textarea,#view-pendientes input[type=password],#view-pendientes select{width:100%;padding:10px 12px;font-size:14.5px;border-radius:var(--radius-md,12px);border:1.5px solid var(--line,#E4E0F0);font-family:inherit;margin-top:10px;}
+    #view-pendientes .pd-barra{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;}
+    #view-pendientes .pd-chip{padding:8px 14px;border-radius:20px;border:1.5px solid var(--line,#E4E0F0);background:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;color:var(--purple-dark,#52486C);}
+    #view-pendientes .pd-chip.on{background:var(--purple-dark,#52486C);color:#fff;border-color:var(--purple-dark,#52486C);}
+    #view-pendientes .pd-vacio{text-align:center;padding:2rem 1rem;color:var(--ink-soft,#6B6478);font-size:14.5px;}
+    #view-pendientes .pd-pie{font-size:12.5px;color:var(--ink-soft,#6B6478);margin-top:1rem;line-height:1.6;}
+    #view-pendientes .pd-link{background:none;border:none;color:var(--purple-dark,#52486C);font-weight:800;text-decoration:underline;cursor:pointer;font-family:inherit;font-size:12.5px;padding:0;}
+    #view-pendientes .pd-pausa{background:var(--yellow,#FFF0B3);color:var(--yellow-dark,#8C6D00);border-radius:var(--radius-md,12px);padding:10px 12px;font-size:13.5px;font-weight:700;margin-bottom:12px;}
+    .navtab .pd-badge{background:var(--coral,#F4A896);color:#fff;border-radius:10px;font-size:11px;font-weight:800;padding:1px 6px;margin-left:2px;}
+  `;
+  document.head.appendChild(css);
+
+  // ── Botón en la barra y vista vacía ──
+  function montar() {
+    const barra = document.querySelector('.topnav');
+    const vistaPrevia = document.querySelector('.view:last-of-type') || document.querySelector('.view');
+    if (!barra || !vistaPrevia || document.getElementById('view-pendientes')) return;
+
+    const boton = document.createElement('button');
+    boton.className = 'navtab';
+    boton.id = 'navtab-pendientes';
+    boton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span>Pendientes</span><span class="pd-badge" id="pd-badge" style="display:none"></span>';
+    boton.addEventListener('click', () => {
+      document.querySelectorAll('.navtab').forEach((t) => t.classList.remove('active'));
+      document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
+      boton.classList.add('active');
+      document.getElementById('view-pendientes').classList.add('active');
+      cargar();
+    });
+    const config = [...barra.querySelectorAll('.navtab')].find((b) => /config/i.test(b.textContent));
+    barra.insertBefore(boton, config || null);
+
+    const div = document.createElement('div');
+    div.className = 'view';
+    div.id = 'view-pendientes';
+    vistaPrevia.parentNode.insertBefore(div, vistaPrevia.nextSibling);
+    div.addEventListener('click', alTocar);
+
+    if (cfg.clave && cfg.persona) cargar(true);
+  }
+
+  function ponerBadge(n) {
+    const b = document.getElementById('pd-badge');
+    if (!b) return;
+    b.textContent = n;
+    b.style.display = n > 0 ? '' : 'none';
+  }
+
+  // ── Pantallas ──
+  function pintar(html) { document.getElementById('view-pendientes').innerHTML = html; }
+
+  function pantallaInicio(error) {
+    pintar(`
+      <div class="pd-card">
+        <div class="pd-tit">¿Quién está usando la app?</div>
+        <div class="pd-det">Lo pedimos una sola vez en este dispositivo, para saber quién respondió cada pendiente.</div>
+        <select id="pd-persona">${PERSONAS.map((p) => `<option ${cfg.persona === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
+        <input type="password" id="pd-clave" placeholder="Clave (la misma del Estudio)" value="${esc(cfg.clave || '')}">
+        ${error ? `<div class="pd-det" style="color:var(--bad,#A8543B);margin-top:8px;">${esc(error)}</div>` : ''}
+        <div class="pd-acc"><button class="pd-btn pd-si" data-acc="entrar">Entrar</button></div>
+      </div>`);
+  }
+
+  function tarjeta(p) {
+    const prod = p.producto;
+    const foto = urlSegura(p.imagen_url) || urlSegura(prod?.foto);
+    const img = foto ? `<img class="pd-img" src="${foto}" alt="" loading="lazy">` : '';
+    const etiqueta = { costos_fijos: 'Gastos', tiendanube_vinculo: 'Tienda Nube', venta_doble: 'Ventas', foto: 'Fotos', cambio_producto: 'Producto', pregunta: 'Pregunta', aviso: 'Aviso' }[p.tipo] || 'Pendiente';
+    let extra = '';
+    let acciones = '';
+    const despues = `<button class="pd-btn pd-desp" data-acc="despues" data-id="${p.id}">Después</button>`;
+
+    if (p.tipo === 'cambio_producto') {
+      const campos = p.cambio?.campos || {};
+      extra = `<div class="pd-cambios">${prod ? `<div><b>${esc(prod.nombre)}</b></div>` : ''}${Object.entries(campos).map(([c, v]) => {
+        const antes = prod && c in prod ? prod[c] : undefined;
+        return `<div>${esc(NOMBRES_CAMPO[c] || c)}: ${antes !== undefined ? `<span class="pd-viejo">${esc(mostrarValor(c, antes))}</span> →` : ''} <span class="pd-nuevo">${esc(mostrarValor(c, v))}</span></div>`;
+      }).join('')}</div>`;
+      acciones = `<button class="pd-btn pd-si" data-acc="si" data-id="${p.id}">Sí</button><button class="pd-btn pd-no" data-acc="no" data-id="${p.id}">No</button>${despues}`;
+    } else if (p.tipo === 'tiendanube_vinculo') {
+      acciones = `<button class="pd-btn pd-si" data-acc="si" data-id="${p.id}">Sí, es el mismo</button><button class="pd-btn pd-no" data-acc="no" data-id="${p.id}">No</button>${despues}`;
+    } else if (p.tipo === 'venta_doble') {
+      acciones = `<button class="pd-btn pd-si" data-acc="si" data-id="${p.id}">Sí, está repetida</button><button class="pd-btn pd-no" data-acc="no" data-id="${p.id}">No</button>${despues}`;
+    } else if (p.tipo === 'foto') {
+      extra = `<input type="file" accept="image/*" capture="environment" id="pd-file-${p.id}" data-foto="${p.id}" style="display:none">`;
+      acciones = `<button class="pd-btn pd-si" data-acc="elegir-foto" data-id="${p.id}">Subir foto</button><button class="pd-btn pd-no" data-acc="no" data-id="${p.id}">No hace falta</button>${despues}`;
+    } else if (p.tipo === 'costos_fijos' || p.tipo === 'pregunta') {
+      extra = `<textarea id="pd-resp-${p.id}" rows="2" placeholder="${p.tipo === 'costos_fijos' ? 'Ej.: alquiler 450.000, luz 38.000…' : 'Escribí la respuesta'}"></textarea>`;
+      acciones = `<button class="pd-btn pd-si" data-acc="responder" data-id="${p.id}">Responder</button>${p.tipo === 'costos_fijos' ? `<button class="pd-btn pd-no" data-acc="si" data-id="${p.id}">Ya los cargué</button>` : ''}${despues}`;
+    } else {
+      acciones = `<button class="pd-btn pd-si" data-acc="si" data-id="${p.id}">Listo</button>${despues}`;
+    }
+
+    return `<div class="pd-card" id="pd-${p.id}">
+      <div class="pd-top">${img}<div style="flex:1;min-width:0;">
+        <span class="pd-tag">${esc(etiqueta)}</span>
+        <div class="pd-tit">${esc(p.titulo)}</div>
+        ${p.detalle ? `<div class="pd-det">${esc(p.detalle)}</div>` : ''}
+      </div></div>
+      ${extra}
+      <div class="pd-acc">${acciones}</div>
+    </div>`;
+  }
+
+  function filaHistorial(p) {
+    const estado = { aplicado: 'Hecho', resuelto: 'Respondido', rechazado: 'No', error: 'No se pudo', deshecho: 'Deshecho' }[p.estado] || p.estado;
+    const puedeDeshacer = p.tipo === 'cambio_producto' && p.estado === 'aplicado';
+    return `<div class="pd-card" style="padding:.85rem 1rem;">
+      <div class="pd-tit" style="font-size:14px;">${esc(p.titulo)}</div>
+      <div class="pd-det"><b>${esc(estado)}</b>${p.respuesta ? `: ${esc(p.respuesta)}` : ''}${p.error ? ` (${esc(p.error)})` : ''}</div>
+      <div class="pd-det" style="font-size:12px;">${esc(p.resuelto_por || '')} ${esc(cuando(p.resuelto_at))}</div>
+      ${puedeDeshacer ? `<div class="pd-acc"><button class="pd-btn pd-desp" style="flex:0;min-width:120px;padding:8px 12px;font-size:13px;" data-acc="deshacer" data-id="${p.id}">Deshacer</button></div>` : ''}
+    </div>`;
+  }
+
+  function pantallaLista() {
+    const d = datos || { pendientes: [] };
+    const lista = d.pendientes || [];
+    let cuerpo;
+    if (vista === 'historial') {
+      cuerpo = lista.length ? lista.map(filaHistorial).join('') : '<div class="pd-vacio">Todavía no hay nada resuelto.</div>';
+    } else {
+      cuerpo = lista.length ? lista.map(tarjeta).join('')
+        : `<div class="pd-vacio">No hay nada pendiente. ¡Todo al día!${d.pospuestos ? `<br>${d.pospuestos} quedaron para después.` : ''}</div>`;
+    }
+    pintar(`
+      ${d.pausado ? '<div class="pd-pausa">El agente está en pausa: no aparecen pendientes nuevos.</div>' : ''}
+      <div class="pd-barra">
+        <button class="pd-chip ${vista === 'abiertos' ? 'on' : ''}" data-acc="ver-abiertos">Para responder</button>
+        <button class="pd-chip ${vista === 'historial' ? 'on' : ''}" data-acc="ver-historial">Historial</button>
+      </div>
+      ${cuerpo}
+      <div class="pd-pie">
+        Estás como <b>${esc(cfg.persona)}</b> · <button class="pd-link" data-acc="salir">Cambiar de persona</button><br>
+        Nada cambia sin un "Sí". ${d.ultimo_control_at ? `Última revisión: ${esc(cuando(d.ultimo_control_at))}.` : ''}<br>
+        <button class="pd-link" data-acc="pausa">${d.pausado ? 'Reanudar el agente' : 'Pausar el agente'}</button>
+      </div>`);
+  }
+
+  async function cargar(soloBadge) {
+    if (!cfg.clave || !cfg.persona) { if (!soloBadge) pantallaInicio(); return; }
+    try {
+      const d = await api(`/pendientes?vista=${vista}`);
+      if (vista === 'abiertos') ponerBadge((d.pendientes || []).length);
+      if (soloBadge) return;
+      datos = d;
+      pantallaLista();
+    } catch (e) {
+      if (soloBadge) return;
+      if (/clave/i.test(e.message)) pantallaInicio(e.message);
+      else pintar(`<div class="pd-vacio">${esc(e.message)}<br><br><button class="pd-chip" data-acc="reintentar">Probar de nuevo</button></div>`);
+    }
+  }
+
+  async function accion(ruta, body, form) {
+    if (ocupado) return;
+    ocupado = true;
+    document.querySelectorAll('#view-pendientes .pd-btn').forEach((b) => (b.disabled = true));
+    try {
+      await api(ruta, { metodo: 'POST', body, form });
+      await cargar();
+    } catch (e) {
+      aviso(e.message);
+      document.querySelectorAll('#view-pendientes .pd-btn').forEach((b) => (b.disabled = false));
+    } finally {
+      ocupado = false;
+    }
+  }
+
+  async function alTocar(ev) {
+    const el = ev.target.closest('[data-acc]');
+    if (!el) return;
+    const acc = el.dataset.acc;
+    const id = el.dataset.id;
+    const persona = cfg.persona;
+
+    if (acc === 'entrar') {
+      cfg = { persona: document.getElementById('pd-persona').value, clave: document.getElementById('pd-clave').value.trim() };
+      guardarCfg(cfg);
+      return cargar();
+    }
+    if (acc === 'salir') { cfg = { persona: cfg.persona }; guardarCfg(cfg); ponerBadge(0); return pantallaInicio(); }
+    if (acc === 'reintentar') return cargar();
+    if (acc === 'ver-abiertos' || acc === 'ver-historial') { vista = acc === 'ver-abiertos' ? 'abiertos' : 'historial'; return cargar(); }
+    if (acc === 'pausa') {
+      const pausar = !datos?.pausado;
+      if (pausar && !confirm('¿Pausar el agente? No van a aparecer pendientes nuevos hasta que lo reanudes.')) return;
+      return accion('/pendientes/pausa', { pausado: pausar, persona });
+    }
+    if (acc === 'si' || acc === 'no' || acc === 'despues') return accion(`/pendientes/${id}/${acc}`, { persona });
+    if (acc === 'responder') {
+      const texto = (document.getElementById(`pd-resp-${id}`)?.value || '').trim();
+      if (!texto) return aviso('Escribí la respuesta antes de enviar');
+      return accion(`/pendientes/${id}/responder`, { persona, texto });
+    }
+    if (acc === 'deshacer') {
+      if (!confirm('¿Volver este producto a como estaba antes?')) return;
+      return accion(`/pendientes/${id}/deshacer`, { persona });
+    }
+    if (acc === 'elegir-foto') {
+      const input = document.getElementById(`pd-file-${id}`);
+      if (!input) return;
+      input.onchange = () => {
+        if (!input.files?.length) return;
+        const form = new FormData();
+        form.append('persona', persona || '');
+        for (const f of input.files) form.append('fotos', f);
+        accion(`/pendientes/${id}/foto`, null, form);
+      };
+      input.click();
+    }
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', montar);
+  else montar();
+  // Refresca el número de la pestaña cada 10 minutos
+  setInterval(() => { if (!document.getElementById('view-pendientes')?.classList.contains('active')) cargar(true); }, 10 * 60e3);
+})();
