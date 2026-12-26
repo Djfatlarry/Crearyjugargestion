@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const multer = require('multer');
 const XLSX = require('xlsx');
 const registrarReconciliacionTiendanube = require('./tiendanube-reconciliacion');
@@ -16,6 +17,36 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '20mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
+
+// ─── CLAVE EN TODAS LAS RUTAS ─────────────────────────────────────────────────
+// Todas las rutas piden la clave de admin (header x-admin-key, la misma IG_ADMIN_KEY
+// que ya usan Instagram, el Estudio y Pendientes). Quedan abiertas solo estas:
+const RUTAS_ABIERTAS = [
+  ['GET', '/health'],                    // chequeo de "Online" de la app y de Render
+  ['GET', '/pendientes/tab.js'],         // código de la pestaña, no trae datos
+  ['POST', '/webhooks/tiendanube'],      // avisos de Tienda Nube: se verifican con su firma (HMAC)
+  ['GET', '/auth/tiendanube/install'],   // autorización de Tienda Nube: la abre el navegador
+  ['GET', '/auth/tiendanube/callback'],
+];
+function rutaAbierta(req) {
+  if (req.method === 'OPTIONS') return true; // pedido previo del navegador (CORS), sin datos
+  const metodo = req.method === 'HEAD' ? 'GET' : req.method;
+  return RUTAS_ABIERTAS.some(([m, p]) => m === metodo && req.path === p);
+}
+function claveValida(enviada) {
+  const clave = process.env.IG_ADMIN_KEY;
+  if (!clave) return null;
+  const a = Buffer.from(String(enviada || ''));
+  const b = Buffer.from(clave);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+app.use((req, res, next) => {
+  if (rutaAbierta(req)) return next();
+  const valida = claveValida(req.get('x-admin-key'));
+  if (valida === null) return res.status(503).json({ ok: false, error: 'Falta configurar IG_ADMIN_KEY en el servidor' });
+  if (!valida) return res.status(401).json({ ok: false, error: 'Falta la clave de la app o no es correcta' });
+  next();
+});
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_KEY;

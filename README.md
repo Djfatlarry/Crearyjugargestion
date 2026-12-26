@@ -129,3 +129,16 @@ El logo va en `assets/logo-crear-y-jugar.png`.
 - `GET /instagram/agenda`, `PUT /instagram/agenda` — días/horarios de publicación y generación automática (se guarda en `config`, clave `instagram_agenda`)
 - `POST /instagram/agenda/generar-semana` — arma los borradores que faltan para los próximos 7 días
 - `POST /instagram/borradores/:id/publicar` — publica un borrador aprobado (requiere las variables de Instagram)
+
+## Clave en las rutas
+
+Todas las rutas del servidor piden la clave de admin en el header `x-admin-key` (la misma `IG_ADMIN_KEY` de Instagram, Estudio y Pendientes). Quedan abiertas solo:
+
+- `GET /health` (chequeo de conexión de la app y de Render)
+- `GET /pendientes/tab.js` (código de la pestaña)
+- `POST /webhooks/tiendanube` (se verifica con la firma HMAC de Tienda Nube)
+- `GET /auth/tiendanube/install` y `/auth/tiendanube/callback` (autorización de Tienda Nube desde el navegador)
+
+La app (index.html de Netlify) manda la clave guardada en la compu. Si no la tiene, o es incorrecta, la pide una vez y la guarda. Reusa la que ya se cargó en la pestaña Pendientes.
+
+Orden para publicar: primero el index.html nuevo en Netlify (con el servidor viejo no cambia nada), después el servidor.
