@@ -44,7 +44,7 @@ x-admin-key: <IG_ADMIN_KEY>
 
 1. Aplicar `migrations/2026-12-25_pendientes.sql` en Supabase.
 2. Hacer merge de la rama a `main` (Render despliega solo).
-3. En el `index.html` de Netlify, agregar antes de `</body>`:
+3. En el `index.html` de Netlify (sitio crearyjugar), agregar antes de `</body>`:
    ```html
    <script src="https://crearyjugargestion.onrender.com/pendientes/tab.js"></script>
    ```

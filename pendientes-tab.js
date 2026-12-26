@@ -3,7 +3,7 @@
  * Se suma a la app con una sola línea, antes de </body> en el index.html de Netlify:
  *   <script src="https://crearyjugargestion.onrender.com/pendientes/tab.js"></script>
  *
- * Agrega el botón "Pendientes" en la barra de pestañas y su vista. La primera vez pide quién es
+ * Agrega el botón "Pendientes" arriba y en el menú lateral, y su página. La primera vez pide quién es
  * (María Elena, Carlos o Pablo) y la clave (la misma del Estudio). Todo se guarda en este dispositivo.
  */
 (function () {
@@ -23,7 +23,7 @@
   let datos = null;
   let ocupado = false;
 
-  const servidor = () => (localStorage.getItem('cyj_backend_url_v1') || ORIGEN_SCRIPT || '').replace(/\/$/, '');
+  const servidor = () => (localStorage.getItem('cyj_backend_url_v2') || localStorage.getItem('cyj_backend_url_v1') || ORIGEN_SCRIPT || '').replace(/\/$/, '');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const urlSegura = (u) => (/^https:\/\//.test(String(u || '')) ? esc(u) : '');
   const pesos = (n) => '$' + Math.round(Number(n) || 0).toLocaleString('es-AR');
@@ -58,72 +58,112 @@
   // ── Estilos (usan los colores de la app, con valores por si faltan) ──
   const css = document.createElement('style');
   css.textContent = `
-    #view-pendientes .pd-card{background:var(--surface,#fff);border:1px solid var(--line,#E4E0F0);border-radius:var(--radius-lg,18px);padding:1.1rem 1.2rem;margin-bottom:12px;box-shadow:var(--shadow-card,none);}
-    #view-pendientes .pd-top{display:flex;gap:12px;align-items:flex-start;}
-    #view-pendientes .pd-img{width:72px;height:72px;border-radius:12px;object-fit:cover;flex-shrink:0;background:var(--purple-pale,#F7F6FC);}
-    #view-pendientes .pd-tit{font-weight:800;font-size:15.5px;color:var(--purple-dark,#52486C);margin-bottom:4px;}
-    #view-pendientes .pd-det{font-size:13.5px;color:var(--ink-soft,#6B6478);line-height:1.5;}
-    #view-pendientes .pd-tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.02em;color:var(--purple-dark,#52486C);background:var(--purple-light,#EFEDF8);border-radius:20px;padding:2px 9px;margin-bottom:6px;}
-    #view-pendientes .pd-cambios{margin-top:10px;font-size:14px;}
-    #view-pendientes .pd-cambios div{display:flex;gap:6px;flex-wrap:wrap;padding:3px 0;}
-    #view-pendientes .pd-viejo{color:var(--ink-soft,#6B6478);text-decoration:line-through;}
-    #view-pendientes .pd-nuevo{font-weight:800;color:var(--mint-dark,#3D7E73);}
-    #view-pendientes .pd-acc{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;}
-    #view-pendientes .pd-btn{flex:1;min-width:92px;padding:12px 10px;font-size:15px;font-weight:800;border:none;border-radius:var(--radius-md,12px);cursor:pointer;font-family:inherit;}
-    #view-pendientes .pd-si{background:var(--mint-dark,#3D7E73);color:#fff;}
-    #view-pendientes .pd-no{background:var(--peach,#F7D5C4);color:var(--coral-dark,#A8543B);}
-    #view-pendientes .pd-desp{background:var(--purple-light,#EFEDF8);color:var(--purple-dark,#52486C);}
-    #view-pendientes .pd-btn:disabled{opacity:.5;cursor:default;}
-    #view-pendientes textarea,#view-pendientes input[type=password],#view-pendientes select{width:100%;padding:10px 12px;font-size:14.5px;border-radius:var(--radius-md,12px);border:1.5px solid var(--line,#E4E0F0);font-family:inherit;margin-top:10px;}
-    #view-pendientes .pd-barra{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;}
-    #view-pendientes .pd-chip{padding:8px 14px;border-radius:20px;border:1.5px solid var(--line,#E4E0F0);background:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;color:var(--purple-dark,#52486C);}
-    #view-pendientes .pd-chip.on{background:var(--purple-dark,#52486C);color:#fff;border-color:var(--purple-dark,#52486C);}
-    #view-pendientes .pd-vacio{text-align:center;padding:2rem 1rem;color:var(--ink-soft,#6B6478);font-size:14.5px;}
-    #view-pendientes .pd-pie{font-size:12.5px;color:var(--ink-soft,#6B6478);margin-top:1rem;line-height:1.6;}
-    #view-pendientes .pd-link{background:none;border:none;color:var(--purple-dark,#52486C);font-weight:800;text-decoration:underline;cursor:pointer;font-family:inherit;font-size:12.5px;padding:0;}
-    #view-pendientes .pd-pausa{background:var(--yellow,#FFF0B3);color:var(--yellow-dark,#8C6D00);border-radius:var(--radius-md,12px);padding:10px 12px;font-size:13.5px;font-weight:700;margin-bottom:12px;}
-    .navtab .pd-badge{background:var(--coral,#F4A896);color:#fff;border-radius:10px;font-size:11px;font-weight:800;padding:1px 6px;margin-left:2px;}
+    #page-pendientes .pd-card{background:var(--surface,#fff);border:1px solid var(--line,#E4E0F0);border-radius:var(--radius-lg,var(--r-lg,18px));padding:1.1rem 1.2rem;margin-bottom:12px;box-shadow:var(--shadow-card,var(--shadow,none));}
+    #page-pendientes .pd-top{display:flex;gap:12px;align-items:flex-start;}
+    #page-pendientes .pd-img{width:72px;height:72px;border-radius:12px;object-fit:cover;flex-shrink:0;background:var(--purple-pale,var(--ppale,#F7F6FC));}
+    #page-pendientes .pd-tit{font-weight:800;font-size:15.5px;color:var(--purple-dark,var(--pd,#52486C));margin-bottom:4px;}
+    #page-pendientes .pd-det{font-size:13.5px;color:var(--ink-soft,var(--soft,#6B6478));line-height:1.5;}
+    #page-pendientes .pd-tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.02em;color:var(--purple-dark,var(--pd,#52486C));background:var(--purple-light,var(--pl,#EFEDF8));border-radius:20px;padding:2px 9px;margin-bottom:6px;}
+    #page-pendientes .pd-cambios{margin-top:10px;font-size:14px;}
+    #page-pendientes .pd-cambios div{display:flex;gap:6px;flex-wrap:wrap;padding:3px 0;}
+    #page-pendientes .pd-viejo{color:var(--ink-soft,var(--soft,#6B6478));text-decoration:line-through;}
+    #page-pendientes .pd-nuevo{font-weight:800;color:var(--mint-dark,var(--mintdark,#3D7E73));}
+    #page-pendientes .pd-acc{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;}
+    #page-pendientes .pd-btn{flex:1;min-width:92px;padding:12px 10px;font-size:15px;font-weight:800;border:none;border-radius:var(--radius-md,var(--r-md,12px));cursor:pointer;font-family:inherit;}
+    #page-pendientes .pd-si{background:var(--mint-dark,var(--mintdark,#3D7E73));color:#fff;}
+    #page-pendientes .pd-no{background:var(--peach,#F7D5C4);color:var(--coral-dark,var(--coraldark,#A8543B));}
+    #page-pendientes .pd-desp{background:var(--purple-light,var(--pl,#EFEDF8));color:var(--purple-dark,var(--pd,#52486C));}
+    #page-pendientes .pd-btn:disabled{opacity:.5;cursor:default;}
+    #page-pendientes textarea,#page-pendientes input[type=password],#page-pendientes select{width:100%;padding:10px 12px;font-size:14.5px;border-radius:var(--radius-md,var(--r-md,12px));border:1.5px solid var(--line,#E4E0F0);font-family:inherit;margin-top:10px;}
+    #page-pendientes .pd-barra{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;}
+    #page-pendientes .pd-chip{padding:8px 14px;border-radius:20px;border:1.5px solid var(--line,#E4E0F0);background:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;color:var(--purple-dark,var(--pd,#52486C));}
+    #page-pendientes .pd-chip.on{background:var(--purple-dark,var(--pd,#52486C));color:#fff;border-color:var(--purple-dark,var(--pd,#52486C));}
+    #page-pendientes .pd-vacio{text-align:center;padding:2rem 1rem;color:var(--ink-soft,var(--soft,#6B6478));font-size:14.5px;}
+    #page-pendientes .pd-pie{font-size:12.5px;color:var(--ink-soft,var(--soft,#6B6478));margin-top:1rem;line-height:1.6;}
+    #page-pendientes .pd-link{background:none;border:none;color:var(--purple-dark,var(--pd,#52486C));font-weight:800;text-decoration:underline;cursor:pointer;font-family:inherit;font-size:12.5px;padding:0;}
+    #page-pendientes .pd-pausa{background:var(--yellow,#FFF0B3);color:var(--yellow-dark,var(--yellowdark,#8C6D00));border-radius:var(--radius-md,var(--r-md,12px));padding:10px 12px;font-size:13.5px;font-weight:700;margin-bottom:12px;}
+    .pd-badge{background:var(--coral,#F4A896);color:#fff;border-radius:10px;font-size:11px;font-weight:800;padding:1px 6px;margin-left:2px;}
   `;
   document.head.appendChild(css);
 
-  // ── Botón en la barra y vista vacía ──
-  function montar() {
-    const barra = document.querySelector('.topnav');
-    const vistaPrevia = document.querySelector('.view:last-of-type') || document.querySelector('.view');
-    if (!barra || !vistaPrevia || document.getElementById('view-pendientes')) return;
+  // ── Botón en el menú y página vacía ──
+  // Sirve para la app actual (menú lateral + barra de arriba, función showPage) y para la versión vieja (barra .topnav).
+  const ICONO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>';
+  const BADGE = '<span class="pd-badge" style="display:none"></span>';
 
-    const boton = document.createElement('button');
-    boton.className = 'navtab';
-    boton.id = 'navtab-pendientes';
-    boton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span>Pendientes</span><span class="pd-badge" id="pd-badge" style="display:none"></span>';
-    boton.addEventListener('click', () => {
+  function abrir(botonArriba) {
+    const pagina = document.getElementById('page-pendientes');
+    if (typeof window.showPage === 'function' && document.querySelector('.page')) {
+      window.showPage('pendientes', botonArriba || document.getElementById('pd-top'));
+      if (typeof window.closeSidebar === 'function') window.closeSidebar();
+    } else {
       document.querySelectorAll('.navtab').forEach((t) => t.classList.remove('active'));
       document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
-      boton.classList.add('active');
-      document.getElementById('view-pendientes').classList.add('active');
-      cargar();
-    });
-    const config = [...barra.querySelectorAll('.navtab')].find((b) => /config/i.test(b.textContent));
-    barra.insertBefore(boton, config || null);
+      if (botonArriba) botonArriba.classList.add('active');
+      pagina.classList.add('active');
+    }
+    window.scrollTo(0, 0);
+    cargar();
+  }
 
-    const div = document.createElement('div');
-    div.className = 'view';
-    div.id = 'view-pendientes';
-    vistaPrevia.parentNode.insertBefore(div, vistaPrevia.nextSibling);
-    div.addEventListener('click', alTocar);
+  function montar() {
+    if (document.getElementById('page-pendientes')) return;
+    const sidebar = document.getElementById('sidebar');
+    const contenido = document.querySelector('.content') || document.querySelector('.page')?.parentNode;
+    const barraVieja = document.querySelector('.topnav');
+    const pagina = document.createElement('div');
+    pagina.id = 'page-pendientes';
 
+    if (sidebar && contenido) {
+      // App actual: una página más, un botón arriba (en compu) y uno en el menú lateral (en el celular también)
+      pagina.className = 'page';
+      contenido.appendChild(pagina);
+      const nav = document.querySelector('.topbar-nav');
+      if (nav) {
+        const b = document.createElement('button');
+        b.className = 'topbar-btn';
+        b.id = 'pd-top';
+        b.innerHTML = ICONO + 'Pendientes' + BADGE;
+        b.addEventListener('click', () => abrir(b));
+        nav.appendChild(b);
+      }
+      const seccion = sidebar.querySelector('.sidebar-section');
+      if (seccion) {
+        const b = document.createElement('button');
+        b.className = 'sidebar-item';
+        b.innerHTML = ICONO + 'Pendientes' + BADGE;
+        b.addEventListener('click', () => abrir());
+        const titulo = seccion.querySelector('.sidebar-title');
+        seccion.insertBefore(b, titulo ? titulo.nextSibling : seccion.firstChild);
+      }
+    } else if (barraVieja) {
+      // Versión vieja de la app
+      const vistaPrevia = document.querySelector('.view:last-of-type') || document.querySelector('.view');
+      if (!vistaPrevia) return;
+      pagina.className = 'view';
+      vistaPrevia.parentNode.insertBefore(pagina, vistaPrevia.nextSibling);
+      const b = document.createElement('button');
+      b.className = 'navtab';
+      b.innerHTML = ICONO + '<span>Pendientes</span>' + BADGE;
+      b.addEventListener('click', () => abrir(b));
+      const config = [...barraVieja.querySelectorAll('.navtab')].find((x) => /config/i.test(x.textContent));
+      barraVieja.insertBefore(b, config || null);
+    } else {
+      return;
+    }
+    pagina.addEventListener('click', alTocar);
     if (cfg.clave && cfg.persona) cargar(true);
   }
 
   function ponerBadge(n) {
-    const b = document.getElementById('pd-badge');
-    if (!b) return;
-    b.textContent = n;
-    b.style.display = n > 0 ? '' : 'none';
+    document.querySelectorAll('.pd-badge').forEach((b) => {
+      b.textContent = n;
+      b.style.display = n > 0 ? '' : 'none';
+    });
   }
 
   // ── Pantallas ──
-  function pintar(html) { document.getElementById('view-pendientes').innerHTML = html; }
+  function pintar(html) { document.getElementById('page-pendientes').innerHTML = '<p class="page-title">Pendientes</p>' + html; }
 
   function pantallaInicio(error) {
     pintar(`
@@ -231,13 +271,13 @@
   async function accion(ruta, body, form) {
     if (ocupado) return;
     ocupado = true;
-    document.querySelectorAll('#view-pendientes .pd-btn').forEach((b) => (b.disabled = true));
+    document.querySelectorAll('#page-pendientes .pd-btn').forEach((b) => (b.disabled = true));
     try {
       await api(ruta, { metodo: 'POST', body, form });
       await cargar();
     } catch (e) {
       aviso(e.message);
-      document.querySelectorAll('#view-pendientes .pd-btn').forEach((b) => (b.disabled = false));
+      document.querySelectorAll('#page-pendientes .pd-btn').forEach((b) => (b.disabled = false));
     } finally {
       ocupado = false;
     }
@@ -290,5 +330,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', montar);
   else montar();
   // Refresca el número de la pestaña cada 10 minutos
-  setInterval(() => { if (!document.getElementById('view-pendientes')?.classList.contains('active')) cargar(true); }, 10 * 60e3);
+  setInterval(() => { if (!document.getElementById('page-pendientes')?.classList.contains('active')) cargar(true); }, 10 * 60e3);
 })();
