@@ -40,12 +40,29 @@ function claveValida(enviada) {
   const b = Buffer.from(clave);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+// Período de prueba: con MODO_CLAVE = 'registrar' el servidor NO rechaza nada; solo anota en el
+// registro de Render cada pedido que llega sin clave (de qué página viene, qué ruta y con qué
+// navegador), una vez por hora por combinación. Así se ve si alguna otra página usa el servidor.
+// Cuando el registro quede limpio, se cambia a 'exigir' y ahí sí rechaza los pedidos sin clave.
+const MODO_CLAVE = 'registrar';
+const yaAnotados = new Map();
+function anotarSinClave(req, motivo) {
+  const origen = req.get('origin') || req.get('referer') || 'sin origen';
+  const clave = `${motivo}|${origen}|${req.method}|${req.path}`;
+  const ahora = Date.now();
+  if (ahora - (yaAnotados.get(clave) || 0) < 3600e3) return;
+  yaAnotados.set(clave, ahora);
+  if (yaAnotados.size > 2000) yaAnotados.clear();
+  console.log(`[clave] pedido ${motivo}: ${req.method} ${req.path} desde ${origen} (${String(req.get('user-agent') || '').slice(0, 120)})`);
+}
 app.use((req, res, next) => {
   if (rutaAbierta(req)) return next();
   const valida = claveValida(req.get('x-admin-key'));
+  if (valida === true) return next();
+  const motivo = req.get('x-admin-key') ? 'con clave incorrecta' : 'sin clave';
+  if (MODO_CLAVE !== 'exigir') { anotarSinClave(req, motivo); return next(); }
   if (valida === null) return res.status(503).json({ ok: false, error: 'Falta configurar IG_ADMIN_KEY en el servidor' });
-  if (!valida) return res.status(401).json({ ok: false, error: 'Falta la clave de la app o no es correcta' });
-  next();
+  return res.status(401).json({ ok: false, error: 'Falta la clave de la app o no es correcta' });
 });
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
