@@ -44,7 +44,7 @@ function claveValida(enviada) {
 // registro de Render cada pedido que llega sin clave (de qué página viene, qué ruta y con qué
 // navegador), una vez por hora por combinación. Así se ve si alguna otra página usa el servidor.
 // Cuando el registro quede limpio, se cambia a 'exigir' y ahí sí rechaza los pedidos sin clave.
-const MODO_CLAVE = 'registrar';
+const MODO_CLAVE = 'exigir';
 const yaAnotados = new Map();
 function anotarSinClave(req, motivo) {
   const origen = req.get('origin') || req.get('referer') || 'sin origen';

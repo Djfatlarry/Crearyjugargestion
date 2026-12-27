@@ -141,6 +141,6 @@ Todas las rutas del servidor piden la clave de admin en el header `x-admin-key` 
 
 La app (index.html de Netlify) manda la clave guardada en la compu. Si no la tiene, o es incorrecta, la pide una vez y la guarda. Reusa la que ya se cargó en la pestaña Pendientes.
 
-Período de prueba: `MODO_CLAVE` en server.js arranca en `'registrar'`. Así el servidor no rechaza nada y anota en el registro de Render (líneas `[clave]`) cada pedido sin clave, con la página de origen y la ruta. Cuando el registro quede limpio unos días, se cambia a `'exigir'`.
+Período de prueba: `MODO_CLAVE` en server.js se puede poner en `'registrar'`. Así el servidor no rechaza nada y anota en el registro de Render (líneas `[clave]`) cada pedido sin clave, con la página de origen y la ruta. Cuando el registro quede limpio unos días, se cambia a `'exigir'`.
 
-Orden: 1) servidor en modo registrar, 2) index.html nuevo en Netlify, 3) unos días mirando el registro, 4) modo exigir.
+Orden usado: primero el index.html nuevo en Netlify, después el servidor en modo exigir.
