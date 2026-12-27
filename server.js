@@ -11,6 +11,7 @@ const registrarInstagramAgente = require('./instagram-agente');
 const registrarPedidosTiendanube = require('./tiendanube-pedidos');
 const registrarEstudio = require('./estudio');
 const registrarPendientes = require('./pendientes');
+const registrarListas = require('./listas');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * 1024 * 1024 } }); // 40MB, algunas listas traen imágenes incrustadas
 
@@ -1064,6 +1065,8 @@ registrarReconciliacionTiendanube(app, sb);
 registrarInstagramAgente(app, sb, llamarClaude);
 registrarEstudio(app, sb, { puerto: process.env.PORT || 3001 });
 registrarPendientes(app, sb, { puerto: process.env.PORT || 3001 });
+const listas = registrarListas(app, sb, { puerto: process.env.PORT || 3001, llamarClaude, XLSX });
+app.locals.deshacerCargaLista = listas.deshacer;
 registrarAuthTiendanube(app);
 registrarPedidosTiendanube(app, { sb, tn, empujarStockTn });
 

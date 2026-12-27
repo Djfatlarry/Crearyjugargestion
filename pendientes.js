@@ -288,7 +288,11 @@ module.exports = function registrarPendientes(app, sb, { puerto } = {}) {
   app.get('/pendientes/tab.js', (_, res) => {
     res.type('application/javascript');
     res.set('Cache-Control', 'no-cache');
-    res.send(fs.readFileSync(path.join(__dirname, 'pendientes-tab.js'), 'utf8'));
+    // Junto con Pendientes va la pestaña Asistente, así la app la toma sin cambiar el index.html de Netlify
+    const pestanas = ['pendientes-tab.js', 'asistente-tab.js']
+      .filter((f) => fs.existsSync(path.join(__dirname, f)))
+      .map((f) => fs.readFileSync(path.join(__dirname, f), 'utf8'));
+    res.send(pestanas.join('\n;\n'));
   });
 
   // Lista: abiertos (para responder) o historial (lo resuelto)
@@ -443,6 +447,12 @@ module.exports = function registrarPendientes(app, sb, { puerto } = {}) {
       const persona = String(req.body?.persona || '').slice(0, 60) || null;
       const p = await buscar(req.params.id);
       if (!p) return err(res, 'No encontré ese pendiente', 404);
+      if (p.tipo === 'carga_lista' && app.locals.deshacerCargaLista) {
+        // Una lista entera subida desde el Asistente: se deshace con la lógica de listas.js
+        const r = await app.locals.deshacerCargaLista(p.id, persona);
+        if (r.error) return err(res, r.error, r.status);
+        return ok(res, { estado: 'deshecho', respuesta: r.respuesta });
+      }
       if (p.tipo !== 'cambio_producto' || p.estado !== 'aplicado' || !p.valor_actual) return err(res, 'Solo se pueden deshacer cambios de producto ya aplicados', 400);
       const previo = {};
       for (const campo of Object.keys(p.cambio?.campos || {})) {

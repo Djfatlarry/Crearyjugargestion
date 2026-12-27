@@ -220,12 +220,12 @@
 
   function filaHistorial(p) {
     const estado = { aplicado: 'Hecho', resuelto: 'Respondido', rechazado: 'No', error: 'No se pudo', deshecho: 'Deshecho' }[p.estado] || p.estado;
-    const puedeDeshacer = p.tipo === 'cambio_producto' && p.estado === 'aplicado';
+    const puedeDeshacer = (p.tipo === 'cambio_producto' && p.estado === 'aplicado') || (p.tipo === 'carga_lista' && ['aplicado', 'error'].includes(p.estado));
     return `<div class="pd-card" style="padding:.85rem 1rem;">
       <div class="pd-tit" style="font-size:14px;">${esc(p.titulo)}</div>
       <div class="pd-det"><b>${esc(estado)}</b>${p.respuesta ? `: ${esc(p.respuesta)}` : ''}${p.error ? ` (${esc(p.error)})` : ''}</div>
       <div class="pd-det" style="font-size:12px;">${esc(p.resuelto_por || '')} ${esc(cuando(p.resuelto_at))}</div>
-      ${puedeDeshacer ? `<div class="pd-acc"><button class="pd-btn pd-desp" style="flex:0;min-width:120px;padding:8px 12px;font-size:13px;" data-acc="deshacer" data-id="${p.id}">Deshacer</button></div>` : ''}
+      ${puedeDeshacer ? `<div class="pd-acc"><button class="pd-btn pd-desp" style="flex:0;min-width:120px;padding:8px 12px;font-size:13px;" data-acc="deshacer" data-id="${p.id}" data-tipo="${esc(p.tipo)}">${p.tipo === 'carga_lista' ? 'Deshacer la carga' : 'Deshacer'}</button></div>` : ''}
     </div>`;
   }
 
@@ -310,7 +310,10 @@
       return accion(`/pendientes/${id}/responder`, { persona, texto });
     }
     if (acc === 'deshacer') {
-      if (!confirm('¿Volver este producto a como estaba antes?')) return;
+      const pregunta = el.dataset.tipo === 'carga_lista'
+        ? '¿Deshacer la lista entera? Los precios vuelven a como estaban y se sacan los productos nuevos que nadie usó todavía.'
+        : '¿Volver este producto a como estaba antes?';
+      if (!confirm(pregunta)) return;
       return accion(`/pendientes/${id}/deshacer`, { persona });
     }
     if (acc === 'elegir-foto') {
