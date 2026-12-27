@@ -12,6 +12,7 @@ const registrarPedidosTiendanube = require('./tiendanube-pedidos');
 const registrarEstudio = require('./estudio');
 const registrarPendientes = require('./pendientes');
 const registrarListas = require('./listas');
+const registrarChat = require('./chat');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * 1024 * 1024 } }); // 40MB, algunas listas traen imágenes incrustadas
 
@@ -1067,6 +1068,7 @@ registrarEstudio(app, sb, { puerto: process.env.PORT || 3001 });
 registrarPendientes(app, sb, { puerto: process.env.PORT || 3001 });
 const listas = registrarListas(app, sb, { puerto: process.env.PORT || 3001, llamarClaude, XLSX });
 app.locals.deshacerCargaLista = listas.deshacer;
+registrarChat(app, sb, { puerto: process.env.PORT || 3001 });
 registrarAuthTiendanube(app);
 registrarPedidosTiendanube(app, { sb, tn, empujarStockTn });
 
