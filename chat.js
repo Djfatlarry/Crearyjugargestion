@@ -278,6 +278,21 @@ module.exports = function registrarChat(app, sb, { puerto } = {}) {
     return r.json();
   }
 
+  // Trae todas las filas de a 1000, ordenadas por id (Supabase puede cortar en 1000 por pedido)
+  async function todas(tabla, { select, filter = '' } = {}, tope = 30000) {
+    const sel = select && !select.split(',').includes('id') ? `${select},id` : select;
+    const out = [];
+    let ultimo = null;
+    while (out.length < tope) {
+      const f = [filter, ultimo !== null ? `id=gt.${encodeURIComponent(ultimo)}` : ''].filter(Boolean).join('&');
+      const filas = await sb('GET', tabla, { select: sel, filter: f, order: 'id.asc', limit: 999 }) || [];
+      out.push(...filas);
+      if (filas.length < 1000) break;
+      ultimo = filas[filas.length - 1].id;
+    }
+    return out;
+  }
+
   // ── Lo que hace cada herramienta ──
   const SELECT_PROD = 'id,proveedor,codigo,nombre,precio_venta,precio_costo,stock,tiendanube_product_id,imagenes,updated_at';
   const conCampos = (campos) => [...new Set([...SELECT_PROD.split(','), ...campos])].join(',');
@@ -308,11 +323,10 @@ module.exports = function registrarChat(app, sb, { puerto } = {}) {
     const r = rango(input);
     if (r.error) return r;
     // Un día de margen a cada lado (zona horaria); después se filtra por el día de Buenos Aires
-    const filas = await sb('GET', 'ventas', {
+    const filas = await todas('ventas', {
       select: 'id,fecha,items,total,neto_estimado,medio_pago,historico',
       filter: `fecha=gte.${sumarDias(r.desde, -1)}T00:00:00Z&fecha=lt.${sumarDias(r.hasta, 2)}T00:00:00Z`,
-      order: 'fecha.asc', limit: 20000,
-    }) || [];
+    });
     const lista = filas.map((v) => ({ ...v, dia: diaDeVenta(v) })).filter((v) => v.dia >= r.desde && v.dia <= r.hasta);
     const porMedio = {}, porDia = {}, prods = {};
     let total = 0, neto = 0, unidades = 0;
@@ -356,11 +370,10 @@ module.exports = function registrarChat(app, sb, { puerto } = {}) {
   async function gastos(input) {
     const r = rango(input);
     if (r.error) return r;
-    const filas = await sb('GET', 'gastos', {
+    const filas = (await todas('gastos', {
       select: 'fecha,descripcion,categoria,monto,mes,fijo,pendiente',
       filter: `fecha=gte.${r.desde}T00:00:00Z&fecha=lt.${sumarDias(r.hasta, 1)}T00:00:00Z`,
-      order: 'fecha.desc', limit: 5000,
-    }) || [];
+    })).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
     const buscado = input.texto ? palabrasBusqueda(input.texto) : null;
     const lista = filas.filter((g) => diaDeGasto(g) >= r.desde && diaDeGasto(g) <= r.hasta)
       .filter((g) => !buscado || coincide(`${g.descripcion || ''} ${g.categoria || ''}`, buscado));
@@ -382,7 +395,7 @@ module.exports = function registrarChat(app, sb, { puerto } = {}) {
   }
 
   async function proveedor({ nombre }) {
-    const todos = await sb('GET', 'proveedores', { select: 'proveedor', limit: 10000 }) || [];
+    const todos = await todas('proveedores', { select: 'proveedor' });
     const cuenta = {};
     for (const p of todos) if (p.proveedor) cuenta[p.proveedor] = (cuenta[p.proveedor] || 0) + 1;
     const nombres = Object.keys(cuenta).sort();
@@ -394,7 +407,7 @@ module.exports = function registrarChat(app, sb, { puerto } = {}) {
     if (parecidos.length > 3) return { varios: parecidos };
     const filas = [];
     for (const n of parecidos) {
-      filas.push(...(await sb('GET', 'proveedores', { select: SELECT_PROD, filter: `proveedor=eq.${encodeURIComponent(n)}`, limit: 10000 }) || []));
+      filas.push(...await todas('proveedores', { select: SELECT_PROD, filter: `proveedor=eq.${encodeURIComponent(n)}` }));
     }
     let unidades = 0, valorCosto = 0, valorVenta = 0, conStock = 0, enTn = 0, sinFoto = 0, ultima = null;
     for (const p of filas) {
@@ -421,7 +434,8 @@ module.exports = function registrarChat(app, sb, { puerto } = {}) {
     const max = Number.isInteger(maximo) && maximo >= 0 ? Math.min(maximo, 50) : 1;
     const filtros = [`stock=lte.${max}`, 'stock=not.is.null'];
     if (prov && norm(prov)) filtros.push(`proveedor=ilike.*${encodeURIComponent(palabrasBusqueda(prov).map(comodin).join('*'))}*`);
-    const filas = await sb('GET', 'proveedores', { select: SELECT_PROD, filter: filtros.join('&'), order: 'stock.asc,nombre.asc', limit: 2000 }) || [];
+    const filas = (await todas('proveedores', { select: SELECT_PROD, filter: filtros.join('&') }))
+      .sort((a, b) => a.stock - b.stock || String(a.nombre).localeCompare(String(b.nombre), 'es'));
     return { maximo: max, cantidad: filas.length, productos: filas.slice(0, 20).map(resumenProducto), hay_mas: filas.length > 20 };
   }
 

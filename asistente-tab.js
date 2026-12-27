@@ -9,6 +9,10 @@
  *
  * Los botones viejos de "Catálogo proveedores" ("Subir y actualizar" y "Cargar nueva lista") también pasan
  * por esta vista previa.
+ *
+ * Solapa "Chat": se le escribe al asistente como en un chat ("¿cuánto vendimos ayer?"). Responde con los
+ * datos de la app y, si piden un cambio, deja una tarjeta con Sí / No que usa el mismo "Sí" de Pendientes
+ * (queda en el Historial con quién lo dio y se puede deshacer). La conversación se guarda en este dispositivo.
  */
 (function () {
   if (window.__cyjAsistente) return;
@@ -18,6 +22,10 @@
   const CFG_KEY = 'cyj_pendientes_cfg_v1'; // la misma persona y clave que Pendientes
   const ORIGEN_SCRIPT = (() => { try { return new URL(document.currentScript.src).origin; } catch { return ''; } })();
   const MOSTRAR_DE_A = 40;
+  const CHAT_KEY = 'cyj_asistente_chat_v1';     // la conversación, en este dispositivo
+  const SOLAPA_KEY = 'cyj_asistente_solapa_v1'; // última solapa usada: chat o acciones
+  const MAX_GUARDADOS = 60;
+  const SUGERENCIAS = ['¿Cuánto vendimos ayer?', '¿Qué fue lo más vendido este mes?', '¿Qué productos se quedaron sin stock?', 'Quiero subir la lista de un proveedor'];
 
   const leerCfg = () => { try { return JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch { return {}; } };
   const guardarCfg = (c) => { try { localStorage.setItem(CFG_KEY, JSON.stringify(c)); } catch {} };
@@ -43,6 +51,12 @@
   let ultimas = [];        // últimas cargas
   let resultado = null;
   let ocupado = false;
+  let solapa = (() => { try { return localStorage.getItem(SOLAPA_KEY) === 'acciones' ? 'acciones' : 'chat'; } catch { return 'chat'; } })();
+  let conversacion = (() => { try { const c = JSON.parse(localStorage.getItem(CHAT_KEY)); return Array.isArray(c) ? c : []; } catch { return []; } })();
+  let esperando = false;   // el asistente está pensando
+  let borrador = '';       // lo que está escrito en el campo del chat
+  let tarjetasAlDia = false;
+  const guardarChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(conversacion.slice(-MAX_GUARDADOS))); } catch {} };
 
   async function api(ruta, { metodo = 'GET', body, form } = {}) {
     const headers = { 'x-admin-key': cfg.clave || '' };
@@ -100,6 +114,35 @@
     #page-asistente .as-barra .as-det{flex-basis:100%;}
     #page-asistente .as-alerta{background:var(--yellow,#FFF0B3);color:var(--yellow-dark,var(--yellowdark,#8C6D00));border-radius:var(--radius-md,var(--r-md,12px));padding:10px 12px;font-size:13.5px;font-weight:700;margin:10px 0;}
     #page-asistente .as-espera{text-align:center;padding:2.5rem 1rem;color:var(--ink-soft,var(--soft,#6B6478));font-size:15px;}
+    #page-asistente .as-solapas{display:flex;gap:6px;background:var(--purple-light,var(--pl,#EFEDF8));border-radius:14px;padding:4px;margin-bottom:14px;max-width:420px;}
+    #page-asistente .as-solapa{flex:1;border:none;background:none;padding:9px 10px;border-radius:11px;font-family:inherit;font-size:14.5px;font-weight:800;color:var(--purple-dark,var(--pd,#52486C));cursor:pointer;}
+    #page-asistente .as-solapa.activa{background:var(--surface,#fff);box-shadow:0 1px 3px rgba(0,0,0,.08);}
+    #page-asistente .as-chat{display:flex;flex-direction:column;gap:10px;min-height:280px;max-height:calc(100vh - 290px);overflow-y:auto;padding:4px 2px 8px;}
+    #page-asistente .as-msg{max-width:min(78%,640px);padding:10px 14px;border-radius:16px;font-size:15px;line-height:1.5;white-space:normal;word-wrap:break-word;}
+    #page-asistente .as-msg.yo{align-self:flex-end;background:var(--purple-dark,var(--pd,#52486C));color:#fff;border-bottom-right-radius:5px;}
+    #page-asistente .as-msg.el{align-self:flex-start;background:var(--surface,#fff);border:1px solid var(--line,#E4E0F0);color:var(--ink,#2E2A38);border-bottom-left-radius:5px;}
+    #page-asistente .as-msg.error{border-color:var(--peach,#F7D5C4);color:var(--coral-dark,var(--coraldark,#A8543B));}
+    #page-asistente .as-msg ul{margin:4px 0 4px 18px;padding:0;}
+    #page-asistente .as-msg .as-hora{display:block;font-size:11px;opacity:.6;margin-top:4px;}
+    #page-asistente .as-pensando{align-self:flex-start;color:var(--ink-soft,var(--soft,#6B6478));font-size:14px;padding:6px 4px;}
+    #page-asistente .as-pensando span{animation:as-parpadeo 1.2s infinite;}
+    #page-asistente .as-pensando span:nth-child(2){animation-delay:.2s;}#page-asistente .as-pensando span:nth-child(3){animation-delay:.4s;}
+    @keyframes as-parpadeo{0%,80%,100%{opacity:.2}40%{opacity:1}}
+    #page-asistente .as-tarjeta{align-self:flex-start;max-width:min(88%,520px);width:100%;background:var(--surface,#fff);border:1.5px solid var(--yellow-dark,#C9A227);border-radius:16px;padding:12px 14px;box-sizing:border-box;}
+    #page-asistente .as-tarjeta.cerrada{border-color:var(--line,#E4E0F0);}
+    #page-asistente .as-tarjeta .as-tarj-top{display:flex;gap:10px;align-items:flex-start;}
+    #page-asistente .as-tarjeta img{width:54px;height:54px;object-fit:cover;border-radius:10px;flex-shrink:0;}
+    #page-asistente .as-tarjeta .as-estado{font-size:13.5px;font-weight:800;margin-top:8px;}
+    #page-asistente .as-tarjeta .as-estado.ok{color:var(--mint-dark,var(--mintdark,#3D7E73));}
+    #page-asistente .as-tarjeta .as-estado.no{color:var(--ink-soft,var(--soft,#6B6478));}
+    #page-asistente .as-ir{align-self:flex-start;}
+    #page-asistente .as-escribir{display:flex;gap:8px;align-items:flex-end;margin-top:10px;position:sticky;bottom:0;background:var(--bg,#FAF9FD);padding:8px 0 4px;}
+    #page-asistente .as-escribir textarea{flex:1;resize:none;min-height:46px;max-height:140px;padding:11px 14px;font-size:15.5px;border-radius:14px;border:1.5px solid var(--line,#E4E0F0);font-family:inherit;box-sizing:border-box;background:#fff;}
+    #page-asistente .as-escribir textarea:focus{outline:none;border-color:var(--purple-dark,var(--pd,#52486C));}
+    #page-asistente .as-escribir .as-btn{flex:0 0 auto;min-width:96px;}
+    #page-asistente .as-sug{border:1.5px solid var(--line,#E4E0F0);background:var(--surface,#fff);border-radius:20px;padding:8px 14px;font-size:14px;font-family:inherit;color:var(--purple-dark,var(--pd,#52486C));font-weight:700;cursor:pointer;}
+    #page-asistente .as-sug:hover{border-color:var(--purple-dark,var(--pd,#52486C));}
+    @media (max-width:640px){#page-asistente .as-msg{max-width:88%;}#page-asistente .as-chat{max-height:calc(100vh - 250px);}}
   `;
   document.head.appendChild(css);
 
@@ -147,6 +190,13 @@
     pagina.addEventListener('click', alTocar);
     pagina.addEventListener('change', alCambiar);
     pagina.addEventListener('input', alEscribir);
+    pagina.addEventListener('keydown', (ev) => {
+      // Enter manda; Shift + Enter hace un renglón nuevo
+      if (ev.target.id === 'as-texto' && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        enviar(ev.target.value);
+      }
+    });
     reemplazarBotonesViejos();
   }
 
@@ -167,12 +217,22 @@
   }
 
   const pagina = () => document.getElementById('page-asistente');
-  function pintar(html) { const p = pagina(); if (p) p.innerHTML = '<p class="page-title">Asistente</p>' + html; }
+  function pintar(html, conSolapas = true) {
+    const p = pagina();
+    if (!p) return;
+    const solapas = conSolapas && cfg.clave && cfg.persona ? `<div class="as-solapas">
+      <button class="as-solapa ${pantalla === 'chat' ? 'activa' : ''}" data-acc="solapa-chat">Chat</button>
+      <button class="as-solapa ${pantalla !== 'chat' ? 'activa' : ''}" data-acc="solapa-acciones">Acciones</button></div>` : '';
+    p.innerHTML = '<p class="page-title">Asistente</p>' + solapas + html;
+  }
 
   function irA(p) {
+    if (p === 'inicio') p = solapa === 'chat' ? 'chat' : 'acciones';
+    if (p === 'chat' || p === 'acciones') { solapa = p; try { localStorage.setItem(SOLAPA_KEY, p); } catch {} }
     pantalla = p;
     if (!cfg.clave || !cfg.persona) return pantallaEntrar();
-    if (p === 'inicio') { pantallaInicio(); cargarUltimas(); }
+    if (p === 'chat') pantallaChat();
+    else if (p === 'acciones') { pantallaInicio(); cargarUltimas(); }
     else if (p === 'subir') pantallaSubir();
     else if (p === 'vista') pantallaVista();
     else if (p === 'listo') pantallaListo();
@@ -186,7 +246,7 @@
       <input type="password" id="as-clave" placeholder="Clave de la app" value="${esc(cfg.clave || '')}">
       ${error ? `<div class="as-det" style="color:var(--bad,#A8543B);margin-top:8px;">${esc(error)}</div>` : ''}
       <div class="as-btns"><button class="as-btn as-si" data-acc="entrar">Entrar</button></div>
-    </div>`);
+    </div>`, false);
   }
 
   function pie() {
@@ -208,7 +268,7 @@
         <span><span class="as-tit" style="display:block;">Subir la lista de un proveedor</span>
         <span class="as-det">Te muestro qué productos son nuevos, cuáles cambian de precio y cuáles tengo dudas, y recién ahí guardás.</span></span>
       </button>
-      <div class="as-det" style="margin:4px 2px 16px;">Más adelante: cargar mercadería que llegó, publicar en Tienda Nube y preguntas sobre ventas y stock.</div>
+      <div class="as-det" style="margin:4px 2px 16px;">Para preguntas sobre ventas, gastos, stock o precios, o para cambiar el precio de un producto, usá la solapa <button class="as-link" data-acc="solapa-chat">Chat</button>. Más adelante: cargar mercadería que llegó y publicar en Tienda Nube.</div>
       ${ultimas.length ? `<div class="as-card"><div class="as-tit">Últimas listas cargadas</div>${filas}</div>` : ''}
       ${pie()}`);
   }
@@ -217,7 +277,7 @@
     try {
       const d = await api('/listas');
       ultimas = d.cargas || [];
-      if (pantalla === 'inicio') pantallaInicio();
+      if (pantalla === 'acciones') pantallaInicio();
     } catch (e) { if (e.clave) pantallaEntrar(e.message); }
   }
 
@@ -444,6 +504,158 @@
     </div>`);
   }
 
+
+  // ── Chat ──
+  // Texto del asistente: se escapa todo y solo se permite **negrita**, renglones y listas con "- "
+  function textoAHtml(t) {
+    const lineas = esc(t).split(/\n/);
+    let html = '', enLista = false;
+    for (const l of lineas) {
+      const m = l.match(/^\s*[-•]\s+(.*)$/);
+      if (m) { if (!enLista) { html += '<ul>'; enLista = true; } html += `<li>${m[1]}</li>`; continue; }
+      if (enLista) { html += '</ul>'; enLista = false; }
+      html += l.trim() ? `${l}<br>` : '<br>';
+    }
+    if (enLista) html += '</ul>';
+    return html.replace(/(<br>)+$/, '').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  }
+  const horaDe = (iso) => (iso ? new Date(iso).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) : '');
+  const valorLegible = (campo, v) => (v === null || v === undefined || v === '' ? '—' : /precio/.test(campo) ? pesos(v) : String(v));
+
+  function htmlTarjeta(t, nMsg, nAcc) {
+    const prod = t.producto || {};
+    const cambios = (t.cambios || []).map((c) => /descripcion|tags/.test(c.campo)
+      ? `<div class="as-cambio">${esc(c.etiqueta)}: <span class="as-nuevo">${esc(String(c.despues).slice(0, 200))}</span></div>`
+      : `<div class="as-cambio">${esc(c.etiqueta)}: <span class="as-viejo">${esc(valorLegible(c.campo, c.antes))}</span> → <span class="as-nuevo">${esc(valorLegible(c.campo, c.despues))}</span></div>`).join('');
+    const abierta = t.estado === 'pendiente' || t.estado === 'pospuesto';
+    let pieT = '';
+    if (abierta) {
+      pieT = `<div class="as-btns" style="margin-top:10px;">
+        <button class="as-btn as-si" data-acc="tarj-si" data-m="${nMsg}" data-a="${nAcc}" ${t.ocupada ? 'disabled' : ''}>${t.ocupada ? 'Guardando…' : 'Sí, cambiar'}</button>
+        <button class="as-btn as-gris" data-acc="tarj-no" data-m="${nMsg}" data-a="${nAcc}" ${t.ocupada ? 'disabled' : ''}>No</button></div>
+        <div class="as-det" style="margin-top:6px;">Si no respondés acá, queda en Pendientes.</div>`;
+    } else if (t.estado === 'aplicado') {
+      pieT = `<div class="as-estado ok">Hecho${t.resuelto_por ? ` · lo confirmó ${esc(t.resuelto_por)}` : ''}</div>
+        <button class="as-link" data-acc="tarj-deshacer" data-m="${nMsg}" data-a="${nAcc}">Deshacer</button>`;
+    } else if (t.estado === 'rechazado') pieT = `<div class="as-estado no">No se cambió${t.resuelto_por ? ` (${esc(t.resuelto_por)})` : ''}</div>`;
+    else if (t.estado === 'deshecho') pieT = '<div class="as-estado no">Se deshizo: volvió a como estaba</div>';
+    else if (t.estado === 'error') pieT = '<div class="as-estado no">No se pudo aplicar. Mirá el Historial de Pendientes.</div>';
+    return `<div class="as-tarjeta ${abierta ? '' : 'cerrada'}">
+      <div class="as-tarj-top">${t.imagen ? `<img src="${esc(t.imagen)}" alt="">` : ''}<div style="flex:1;min-width:0;">
+        <div class="as-det" style="font-weight:800;">${abierta ? '¿Confirmás este cambio?' : 'Cambio de producto'}</div>
+        <div class="as-nom">${esc(prod.nombre || '')}</div>
+        <div class="as-cod">${esc(prod.proveedor || '')}${prod.codigo ? ` · código ${esc(prod.codigo)}` : ''}</div>
+        ${cambios}
+      </div></div>${pieT}</div>`;
+  }
+
+  function htmlMensajes() {
+    if (!conversacion.length) {
+      return `<div class="as-msg el">Hola${cfg.persona ? ` ${esc(cfg.persona.split(' ')[0])}` : ''}, escribime lo que necesites: ventas, gastos, stock, precios de un producto o un proveedor. Si me pedís un cambio, te dejo una tarjeta para que lo confirmes; nada se cambia solo.</div>
+        <div class="as-chips">${SUGERENCIAS.map((x) => `<button class="as-sug" data-acc="sugerencia" data-texto="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
+    }
+    return conversacion.map((m, i) => {
+      if (m.role === 'user') return `<div class="as-msg yo">${esc(m.content).replace(/\n/g, '<br>')}<span class="as-hora">${esc(horaDe(m.at))}</span></div>`;
+      const acciones = (m.acciones || []).map((a, j) => {
+        if (a.tipo === 'confirmar') return htmlTarjeta(a, i, j);
+        if (a.tipo === 'ir' && a.destino === 'subir_lista') return `<button class="as-btn as-si as-ir" data-acc="chat-subir" data-prov="${esc(a.proveedor || '')}">Subir la lista${a.proveedor ? ` de ${esc(a.proveedor)}` : ''}</button>`;
+        if (a.tipo === 'ir' && a.destino === 'pendientes') return '<button class="as-btn as-gris as-ir" data-acc="chat-pendientes">Ir a Pendientes</button>';
+        return '';
+      }).join('');
+      return `<div class="as-msg el ${m.error ? 'error' : ''}">${textoAHtml(m.content)}<span class="as-hora">${esc(horaDe(m.at))}</span>
+        ${m.error && i === conversacion.length - 1 ? ' <button class="as-link" data-acc="reintentar">Probar de nuevo</button>' : ''}</div>${acciones}`;
+    }).join('') + (esperando ? '<div class="as-pensando">Pensando<span>.</span><span>.</span><span>.</span></div>' : '');
+  }
+
+  function pantallaChat() {
+    pintar(`<div class="as-chat" id="as-chat">${htmlMensajes()}</div>
+      <div class="as-escribir">
+        <textarea id="as-texto" rows="1" placeholder="Escribí acá, por ejemplo: ¿cuánto vendimos ayer?">${esc(borrador)}</textarea>
+        <button class="as-btn as-si" data-acc="enviar" ${esperando ? 'disabled' : ''}>Enviar</button>
+      </div>
+      <div class="as-pie">Estás como <b>${esc(cfg.persona)}</b> · <button class="as-link" data-acc="salir">Cambiar de persona</button>${conversacion.length ? ' · <button class="as-link" data-acc="chat-nuevo">Empezar de nuevo</button>' : ''}</div>`);
+    bajarChat();
+    if (!tarjetasAlDia) refrescarTarjetas();
+  }
+  function bajarChat() { const c = document.getElementById('as-chat'); if (c) c.scrollTop = c.scrollHeight; }
+  function repintarChat() {
+    const c = document.getElementById('as-chat');
+    if (!c || pantalla !== 'chat') return;
+    const abajo = c.scrollHeight - c.scrollTop - c.clientHeight < 80;
+    c.innerHTML = htmlMensajes();
+    if (abajo) bajarChat();
+    const b = pagina()?.querySelector('[data-acc="enviar"]');
+    if (b) b.disabled = esperando;
+  }
+
+  // Las tarjetas se pueden haber respondido desde Pendientes: se trae cómo están ahora
+  async function refrescarTarjetas() {
+    const ids = [];
+    conversacion.forEach((m) => (m.acciones || []).forEach((a) => { if (a.tipo === 'confirmar' && a.id) ids.push(a.id); }));
+    tarjetasAlDia = true;
+    if (!ids.length) return;
+    try {
+      const d = await api(`/asistente/tarjetas?ids=${ids.slice(-50).join(',')}`);
+      const porId = Object.fromEntries((d.tarjetas || []).map((t) => [t.id, t]));
+      conversacion.forEach((m) => { m.acciones = (m.acciones || []).map((a) => (a.tipo === 'confirmar' && porId[a.id] ? porId[a.id] : a)); });
+      guardarChat();
+      repintarChat();
+    } catch (e) { if (e.clave) pantallaEntrar(e.message); }
+  }
+
+  async function enviar(texto) {
+    texto = String(texto || '').trim();
+    if (!texto || esperando) return;
+    conversacion.push({ role: 'user', content: texto.slice(0, 4000), at: new Date().toISOString() });
+    borrador = '';
+    const campo = document.getElementById('as-texto');
+    if (campo) { campo.value = ''; campo.style.height = ''; }
+    await pedirRespuesta();
+  }
+  async function pedirRespuesta() {
+    esperando = true;
+    guardarChat();
+    repintarChat();
+    bajarChat();
+    try {
+      const mensajes = conversacion.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, content: m.content }));
+      const d = await api('/asistente/chat', { metodo: 'POST', body: { persona: cfg.persona, mensajes } });
+      conversacion.push({ role: 'assistant', content: d.texto || 'Listo.', acciones: d.acciones || [], at: new Date().toISOString() });
+    } catch (e) {
+      if (e.clave) { esperando = false; guardarChat(); return pantallaEntrar(e.message); }
+      conversacion.push({ role: 'assistant', content: e.message, error: true, at: new Date().toISOString() });
+    } finally {
+      esperando = false;
+      guardarChat();
+      repintarChat();
+      bajarChat();
+    }
+  }
+
+  async function responderTarjeta(el, accion) {
+    const m = conversacion[Number(el.dataset.m)];
+    const t = m?.acciones?.[Number(el.dataset.a)];
+    if (!t || t.ocupada) return;
+    if (accion === 'deshacer' && !confirm(`¿Deshacer el cambio de ${t.producto?.nombre || 'este producto'}? Vuelve a como estaba.`)) return;
+    t.ocupada = true;
+    repintarChat();
+    try {
+      const ruta = { si: 'si', no: 'no', deshacer: 'deshacer' }[accion];
+      const r = await api(`/pendientes/${t.id}/${ruta}`, { metodo: 'POST', body: { persona: cfg.persona } });
+      t.estado = r.estado || (accion === 'si' ? 'aplicado' : accion === 'no' ? 'rechazado' : 'deshecho');
+      if (accion !== 'deshacer') t.resuelto_por = cfg.persona;
+      if (accion === 'si') aviso('Listo, se cambió. Quedó en el Historial de Pendientes.');
+    } catch (e) {
+      aviso(e.message);
+    } finally {
+      delete t.ocupada;
+      tarjetasAlDia = false;
+      guardarChat();
+      refrescarTarjetas();
+      repintarChat();
+    }
+  }
+
   // ── Eventos ──
   function alCambiar(ev) {
     const t = ev.target;
@@ -461,6 +673,12 @@
   }
   function alEscribir(ev) {
     const t = ev.target;
+    if (t.id === 'as-texto') {
+      borrador = t.value;
+      t.style.height = '';
+      t.style.height = Math.min(t.scrollHeight, 140) + 'px';
+      return;
+    }
     if (t.dataset.precio === undefined) return;
     const i = Number(t.dataset.precio);
     const it = carga?.items?.find((x) => x.i === i);
@@ -484,8 +702,39 @@
       guardarCfg(cfg);
       return irA(pantalla === 'subir' ? 'subir' : 'inicio');
     }
+    if (acc === 'solapa-chat') return irA('chat');
+    if (acc === 'solapa-acciones') return irA('acciones');
+    if (acc === 'enviar') return enviar(document.getElementById('as-texto')?.value);
+    if (acc === 'sugerencia') {
+      if (/subir la lista/i.test(el.dataset.texto)) return irA('subir');
+      return enviar(el.dataset.texto);
+    }
+    if (acc === 'reintentar') {
+      if (conversacion[conversacion.length - 1]?.error) conversacion.pop();
+      return pedirRespuesta();
+    }
+    if (acc === 'chat-nuevo') {
+      if (!confirm('¿Empezar una conversación nueva? Se borra lo que está escrito acá (los cambios confirmados quedan en el Historial de Pendientes).')) return;
+      conversacion = [];
+      guardarChat();
+      return pantallaChat();
+    }
+    if (acc === 'tarj-si') return responderTarjeta(el, 'si');
+    if (acc === 'tarj-no') return responderTarjeta(el, 'no');
+    if (acc === 'tarj-deshacer') return responderTarjeta(el, 'deshacer');
+    if (acc === 'chat-subir') {
+      irA('subir');
+      const c = document.getElementById('as-prov');
+      if (c && el.dataset.prov) c.value = el.dataset.prov;
+      return;
+    }
+    if (acc === 'chat-pendientes') {
+      const b = document.getElementById('pd-top') || [...document.querySelectorAll('#sidebar .sidebar-item')].find((x) => /Pendientes/.test(x.textContent));
+      if (b) b.click();
+      return;
+    }
     if (acc === 'salir') { cfg = { persona: cfg.persona }; guardarCfg(cfg); return pantallaEntrar(); }
-    if (acc === 'ir-inicio') return irA('inicio');
+    if (acc === 'ir-inicio') return irA('acciones');
     if (acc === 'ir-subir') return irA('subir');
     if (acc === 'ver') {
       const prov = (document.getElementById('as-prov')?.value || '').trim();
@@ -508,7 +757,7 @@
       if (!confirm('¿Cancelar? No se guarda nada de esta lista.')) return;
       try { await api(`/listas/${carga.id}/descartar`, { metodo: 'POST', body: { persona: cfg.persona } }); } catch {}
       carga = null;
-      return irA('inicio');
+      return irA('acciones');
     }
     if (acc === 'guardar') {
       const n = contarElegidos();
@@ -538,7 +787,7 @@
       try {
         const r = await api(`/listas/${id}/deshacer`, { metodo: 'POST', body: { persona: cfg.persona } });
         aviso(r.respuesta || 'Listo, se deshizo la carga');
-        irA('inicio');
+        irA('acciones');
       } catch (e) { aviso(e.message); }
       finally { ocupado = false; }
     }
