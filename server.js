@@ -308,7 +308,7 @@ async function tn(method, path, body) {
 async function empujarStockTn(id) {
   if (!TIENDANUBE_ACCESS_TOKEN || !TIENDANUBE_STORE_ID) return;
   // Se lee el stock vigente en la base (no el del pedido), así si hubo varios cambios seguidos queda el último
-  const filas = await sb('GET', 'proveedores', { filter: `id=eq.${id}`, select: 'nombre,stock,tiendanube_product_id,tiendanube_variant_id,tn_inactivo_por_stock' });
+  const filas = await sb('GET', 'proveedores', { filter: `id=eq.${id}`, select: 'nombre,stock,tiendanube_product_id,tiendanube_variant_id,tn_inactivo_por_stock,discontinuado' });
   const p = filas?.[0];
   if (!p || !p.tiendanube_product_id) return;
   if (p.stock === null || p.stock === undefined) return;
@@ -330,7 +330,8 @@ async function empujarStockTn(id) {
         await tn('PUT', `/products/${p.tiendanube_product_id}`, { published: false });
         await sb('PATCH', `proveedores?id=eq.${id}`, { body: { tn_inactivo_por_stock: true }, prefer: 'return=minimal' });
       }
-    } else if (p.tn_inactivo_por_stock) {
+    } else if (p.tn_inactivo_por_stock && !p.discontinuado) {
+      // Un producto que ya no se trabaja (Pendientes) no se vuelve a mostrar solo aunque haya stock
       await tn('PUT', `/products/${p.tiendanube_product_id}`, { published: true });
       await sb('PATCH', `proveedores?id=eq.${id}`, { body: { tn_inactivo_por_stock: false }, prefer: 'return=minimal' });
     }
@@ -587,7 +588,7 @@ async function actualizarProductoTn(p, catsTn, dryRun) {
       if (estabaActivo) await tn('PUT', `/products/${p.tiendanube_product_id}`, { published: false });
       const localS = { updated_at: new Date().toISOString() };
       if (!p.tiendanube_variant_id) localS.tiendanube_variant_id = varS.id;
-      if (estabaActivo) localS.tn_inactivo_por_stock = true;
+      if (estabaActivo && !p.discontinuado) localS.tn_inactivo_por_stock = true;
       await sb('PATCH', `proveedores?id=eq.${p.id}`, { body: localS, prefer: 'return=minimal' });
     }
     return out;
@@ -656,7 +657,7 @@ async function actualizarProductoTn(p, catsTn, dryRun) {
 
   // Si el sistema la había desactivado por falta de stock y ahora hay stock: se reactiva
   let reactivada = false;
-  if (!stockSinCargar && p.tn_inactivo_por_stock) {
+  if (!stockSinCargar && p.tn_inactivo_por_stock && !p.discontinuado) {
     if (prod.published === false) { cambioProducto.published = true; out.cambios.push('reactivar publicación (hay stock)'); reactivada = true; }
   }
 
@@ -1065,7 +1066,7 @@ app.post('/admin/reload-catalog', async (_, res) => {
 registrarReconciliacionTiendanube(app, sb);
 registrarInstagramAgente(app, sb, llamarClaude);
 registrarEstudio(app, sb, { puerto: process.env.PORT || 3001 });
-registrarPendientes(app, sb, { puerto: process.env.PORT || 3001 });
+registrarPendientes(app, sb, { puerto: process.env.PORT || 3001, tn });
 const listas = registrarListas(app, sb, { puerto: process.env.PORT || 3001, llamarClaude, XLSX });
 app.locals.deshacerCargaLista = listas.deshacer;
 registrarChat(app, sb, { puerto: process.env.PORT || 3001 });

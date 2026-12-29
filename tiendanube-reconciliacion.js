@@ -167,7 +167,7 @@ module.exports = function registrarReconciliacionTiendanube(app, sb) {
       const productosTN = await traerProductosTiendanube();
 
       const proveedores = await sb('GET', 'proveedores', {
-        select: 'id,nombre,codigo,tiendanube_product_id,stock',
+        select: 'id,nombre,codigo,tiendanube_product_id,stock,discontinuado',
         limit: 5000,
       });
 
@@ -177,6 +177,7 @@ module.exports = function registrarReconciliacionTiendanube(app, sb) {
 
       const porCodigo = new Map();
       for (const p of proveedores) {
+        if (p.discontinuado) continue; // ya no se trabaja (Pendientes): no se le buscan publicaciones
         const cod = normalizarCodigo(p.codigo);
         if (cod) porCodigo.set(cod, p);
       }
@@ -208,7 +209,7 @@ module.exports = function registrarReconciliacionTiendanube(app, sb) {
           let mejor = null;
           let mejorScore = 0;
           for (const p of proveedores) {
-            if (p.tiendanube_product_id) continue;
+            if (p.tiendanube_product_id || p.discontinuado) continue;
             const score = similitudNombres(nombreTN, p.nombre);
             if (score > mejorScore) {
               mejorScore = score;

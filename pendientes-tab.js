@@ -11,6 +11,8 @@
   window.__cyjPendientes = true;
 
   const PERSONAS = ['María Elena', 'Carlos', 'Pablo'];
+  // Tarjetas de un producto donde se puede contestar "Ya no se trabaja" (igual que en pendientes.js)
+  const TIPOS_CON_DISCONTINUAR = ['tiendanube_vinculo', 'foto', 'cambio_producto', 'pregunta', 'aviso'];
   const CFG_KEY = 'cyj_pendientes_cfg_v1';
   const ORIGEN_SCRIPT = (() => {
     try { return new URL(document.currentScript.src).origin; } catch { return ''; }
@@ -73,7 +75,14 @@
     #page-pendientes .pd-si{background:var(--mint-dark,var(--mintdark,#3D7E73));color:#fff;}
     #page-pendientes .pd-no{background:var(--peach,#F7D5C4);color:var(--coral-dark,var(--coraldark,#A8543B));}
     #page-pendientes .pd-desp{background:var(--purple-light,var(--pl,#EFEDF8));color:var(--purple-dark,var(--pd,#52486C));}
-    #page-pendientes .pd-btn:disabled{opacity:.5;cursor:default;}
+    #page-pendientes .pd-btn:disabled,#page-pendientes .pd-sec:disabled{opacity:.5;cursor:default;}
+    #page-pendientes .pd-otras{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;}
+    #page-pendientes .pd-sec{padding:7px 12px;font-size:13px;font-weight:700;border-radius:20px;border:1.5px solid var(--line,#E4E0F0);background:#fff;color:var(--purple-dark,var(--pd,#52486C));cursor:pointer;font-family:inherit;}
+    #page-pendientes .pd-panel{margin-top:10px;padding:10px 12px;border-radius:var(--radius-md,var(--r-md,12px));background:var(--purple-pale,var(--ppale,#F7F6FC));}
+    #page-pendientes .pd-casilla{display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-size:13.5px;color:var(--ink,#2E2A3A);cursor:pointer;line-height:1.4;}
+    #page-pendientes .pd-casilla input{margin-top:2px;width:18px;height:18px;flex-shrink:0;}
+    #page-pendientes .pd-nota{margin-top:10px;font-size:13px;line-height:1.5;color:var(--ink,#2E2A3A);background:var(--yellow,#FFF0B3);border-radius:10px;padding:7px 10px;}
+    #page-pendientes .pd-nota span{color:var(--ink-soft,var(--soft,#6B6478));}
     #page-pendientes textarea,#page-pendientes input[type=password],#page-pendientes select{width:100%;padding:10px 12px;font-size:14.5px;border-radius:var(--radius-md,var(--r-md,12px));border:1.5px solid var(--line,#E4E0F0);font-family:inherit;margin-top:10px;}
     #page-pendientes .pd-barra{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;}
     #page-pendientes .pd-chip{padding:8px 14px;border-radius:20px;border:1.5px solid var(--line,#E4E0F0);background:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;color:var(--purple-dark,var(--pd,#52486C));}
@@ -181,7 +190,7 @@
     const prod = p.producto;
     const foto = urlSegura(p.imagen_url) || urlSegura(prod?.foto);
     const img = foto ? `<img class="pd-img" src="${foto}" alt="" loading="lazy">` : '';
-    const etiqueta = { costos_fijos: 'Gastos', tiendanube_vinculo: 'Tienda Nube', venta_doble: 'Ventas', foto: 'Fotos', cambio_producto: 'Producto', pregunta: 'Pregunta', aviso: 'Aviso' }[p.tipo] || 'Pendiente';
+    const etiqueta = { costos_fijos: 'Gastos', tiendanube_vinculo: 'Tienda Nube', venta_doble: 'Ventas', foto: 'Fotos', cambio_producto: 'Producto', discontinuar: 'Producto', pregunta: 'Pregunta', aviso: 'Aviso' }[p.tipo] || 'Pendiente';
     let extra = '';
     let acciones = '';
     const despues = `<button class="pd-btn pd-desp" data-acc="despues" data-id="${p.id}">Después</button>`;
@@ -194,7 +203,7 @@
       }).join('')}</div>`;
       acciones = `<button class="pd-btn pd-si" data-acc="si" data-id="${p.id}">Sí</button><button class="pd-btn pd-no" data-acc="no" data-id="${p.id}">No</button>${despues}`;
     } else if (p.tipo === 'tiendanube_vinculo') {
-      acciones = `<button class="pd-btn pd-si" data-acc="si" data-id="${p.id}">Sí, es el mismo</button><button class="pd-btn pd-no" data-acc="no" data-id="${p.id}">No</button>${despues}`;
+      acciones = `<button class="pd-btn pd-si" data-acc="si" data-id="${p.id}">Sí, es el mismo</button><button class="pd-btn pd-no" data-acc="no-motivo" data-motivo="otro" data-id="${p.id}">Es otro producto</button>${despues}`;
     } else if (p.tipo === 'venta_doble') {
       acciones = `<button class="pd-btn pd-si" data-acc="si" data-id="${p.id}">Sí, está repetida</button><button class="pd-btn pd-no" data-acc="no" data-id="${p.id}">No</button>${despues}`;
     } else if (p.tipo === 'foto') {
@@ -203,9 +212,41 @@
     } else if (p.tipo === 'costos_fijos' || p.tipo === 'pregunta') {
       extra = `<textarea id="pd-resp-${p.id}" rows="2" placeholder="${p.tipo === 'costos_fijos' ? 'Ej.: alquiler 450.000, luz 38.000…' : 'Escribí la respuesta'}"></textarea>`;
       acciones = `<button class="pd-btn pd-si" data-acc="responder" data-id="${p.id}">Responder</button>${p.tipo === 'costos_fijos' ? `<button class="pd-btn pd-no" data-acc="si" data-id="${p.id}">Ya los cargué</button>` : ''}${despues}`;
+    } else if (p.tipo === 'discontinuar') {
+      // Propuesta del asistente (por algo que escribieron en "Otra cosa")
+      if (prod?.en_tienda_nube) extra = casillaTn(p.id, 'Ocultarlo también en Tienda Nube (no se borra y se puede volver a mostrar)');
+      acciones = `<button class="pd-btn pd-si" data-acc="si-disc" data-id="${p.id}">Sí, ya no se trabaja</button><button class="pd-btn pd-no" data-acc="no" data-id="${p.id}">No</button>${despues}`;
     } else {
       acciones = `<button class="pd-btn pd-si" data-acc="si" data-id="${p.id}">Listo</button>${despues}`;
     }
+
+    // Respuestas propias de cada tarjeta, en una segunda fila más chica
+    const otras = [];
+    if (p.tipo === 'tiendanube_vinculo') otras.push(`<button class="pd-sec" data-acc="no-motivo" data-motivo="no_en_tn" data-id="${p.id}">No está en Tienda Nube</button>`);
+    const puedeDiscontinuar = p.producto_id && prod && !prod.discontinuado && TIPOS_CON_DISCONTINUAR.includes(p.tipo);
+    if (puedeDiscontinuar) otras.push(`<button class="pd-sec" data-acc="disc-abrir" data-id="${p.id}">Ya no se trabaja</button>`);
+    const conOtraCosa = !['costos_fijos', 'pregunta'].includes(p.tipo);
+    if (conOtraCosa) otras.push(`<button class="pd-sec" data-acc="otra-abrir" data-id="${p.id}">Otra cosa…</button>`);
+
+    let paneles = '';
+    if (puedeDiscontinuar) {
+      const tnTexto = p.tipo === 'tiendanube_vinculo'
+        ? (prod.en_tienda_nube ? 'Ocultar también sus publicaciones en Tienda Nube (no se borran y se pueden volver a mostrar)' : 'Ocultar también la publicación de Tienda Nube de esta tarjeta (no se borra y se puede volver a mostrar)')
+        : prod.en_tienda_nube ? 'Ocultarlo también en Tienda Nube (no se borra y se puede volver a mostrar)' : '';
+      paneles += `<div class="pd-panel" id="pd-disc-${p.id}" style="display:none">
+        <div class="pd-det">Vas a marcar <b>${esc(prod.nombre)}</b> como que ya no se trabaja. Deja de aparecer en Pendientes y en los controles. Se puede deshacer desde Historial.</div>
+        ${tnTexto ? casillaTn(p.id, tnTexto) : ''}
+        <div class="pd-acc"><button class="pd-btn pd-si" data-acc="disc-si" data-id="${p.id}">Sí, ya no se trabaja</button><button class="pd-btn pd-desp" data-acc="cerrar-panel" data-id="${p.id}">Volver</button></div>
+      </div>`;
+    }
+    if (conOtraCosa) {
+      paneles += `<div class="pd-panel" id="pd-otra-${p.id}" style="display:none">
+        <textarea id="pd-otra-txt-${p.id}" rows="2" maxlength="1000" placeholder="Contá qué pasa con esto. Ej.: el precio nuevo es 12.500 · ese ya no viene más · lo veo con Carlos"></textarea>
+        <div class="pd-acc"><button class="pd-btn pd-si" data-acc="otra-enviar" data-id="${p.id}">Enviar</button><button class="pd-btn pd-desp" data-acc="cerrar-panel" data-id="${p.id}">Volver</button></div>
+      </div>`;
+    }
+
+    const notas = (p.ref?.notas || []).map((n) => `<div class="pd-nota"><b>${esc(n.persona || 'Alguien')}</b> escribió: ${esc(n.texto)}${n.nota ? `<br><span>${esc(n.nota)}</span>` : ''}</div>`).join('');
 
     return `<div class="pd-card" id="pd-${p.id}">
       <div class="pd-top">${img}<div style="flex:1;min-width:0;">
@@ -213,19 +254,26 @@
         <div class="pd-tit">${esc(p.titulo)}</div>
         ${p.detalle ? `<div class="pd-det">${esc(p.detalle)}</div>` : ''}
       </div></div>
+      ${notas}
       ${extra}
       <div class="pd-acc">${acciones}</div>
+      ${otras.length ? `<div class="pd-otras">${otras.join('')}</div>` : ''}
+      ${paneles}
     </div>`;
+  }
+
+  function casillaTn(id, texto) {
+    return `<label class="pd-casilla"><input type="checkbox" id="pd-tn-${id}" checked> ${esc(texto)}</label>`;
   }
 
   function filaHistorial(p) {
     const estado = { aplicado: 'Hecho', resuelto: 'Respondido', rechazado: 'No', error: 'No se pudo', deshecho: 'Deshecho' }[p.estado] || p.estado;
-    const puedeDeshacer = (p.tipo === 'cambio_producto' && p.estado === 'aplicado') || (p.tipo === 'carga_lista' && ['aplicado', 'error'].includes(p.estado));
+    const puedeDeshacer = (['cambio_producto', 'discontinuar'].includes(p.tipo) && p.estado === 'aplicado') || (p.tipo === 'carga_lista' && ['aplicado', 'error'].includes(p.estado));
     return `<div class="pd-card" style="padding:.85rem 1rem;">
       <div class="pd-tit" style="font-size:14px;">${esc(p.titulo)}</div>
       <div class="pd-det"><b>${esc(estado)}</b>${p.respuesta ? `: ${esc(p.respuesta)}` : ''}${p.error ? ` (${esc(p.error)})` : ''}</div>
       <div class="pd-det" style="font-size:12px;">${esc(p.resuelto_por || '')} ${esc(cuando(p.resuelto_at))}</div>
-      ${puedeDeshacer ? `<div class="pd-acc"><button class="pd-btn pd-desp" style="flex:0;min-width:120px;padding:8px 12px;font-size:13px;" data-acc="deshacer" data-id="${p.id}" data-tipo="${esc(p.tipo)}">${p.tipo === 'carga_lista' ? 'Deshacer la carga' : 'Deshacer'}</button></div>` : ''}
+      ${puedeDeshacer ? `<div class="pd-acc"><button class="pd-btn pd-desp" style="flex:0;min-width:120px;padding:8px 12px;font-size:13px;" data-acc="deshacer" data-id="${p.id}" data-tipo="${esc(p.tipo)}">${p.tipo === 'carga_lista' ? 'Deshacer la carga' : p.tipo === 'discontinuar' ? 'Se vuelve a trabajar' : 'Deshacer'}</button></div>` : ''}
     </div>`;
   }
 
@@ -271,13 +319,16 @@
   async function accion(ruta, body, form) {
     if (ocupado) return;
     ocupado = true;
-    document.querySelectorAll('#page-pendientes .pd-btn').forEach((b) => (b.disabled = true));
+    document.querySelectorAll('#page-pendientes .pd-btn, #page-pendientes .pd-sec').forEach((b) => (b.disabled = true));
     try {
-      await api(ruta, { metodo: 'POST', body, form });
+      const data = await api(ruta, { metodo: 'POST', body, form });
       await cargar();
+      if (data?.mensaje) aviso(data.mensaje);
+      if (data?.error_tn) aviso(`${data.error_tn}. Quedó anotado en el Historial.`);
+      return data;
     } catch (e) {
       aviso(e.message);
-      document.querySelectorAll('#page-pendientes .pd-btn').forEach((b) => (b.disabled = false));
+      document.querySelectorAll('#page-pendientes .pd-btn, #page-pendientes .pd-sec').forEach((b) => (b.disabled = false));
     } finally {
       ocupado = false;
     }
@@ -304,6 +355,31 @@
       return accion('/pendientes/pausa', { pausado: pausar, persona });
     }
     if (acc === 'si' || acc === 'no' || acc === 'despues') return accion(`/pendientes/${id}/${acc}`, { persona });
+    if (acc === 'no-motivo') return accion(`/pendientes/${id}/no`, { persona, motivo: el.dataset.motivo });
+    if (acc === 'disc-abrir' || acc === 'otra-abrir') {
+      document.querySelectorAll(`#pd-${id} .pd-panel`).forEach((x) => (x.style.display = 'none'));
+      const panel = document.getElementById(acc === 'disc-abrir' ? `pd-disc-${id}` : `pd-otra-${id}`);
+      if (panel) panel.style.display = '';
+      if (acc === 'otra-abrir') document.getElementById(`pd-otra-txt-${id}`)?.focus();
+      return;
+    }
+    if (acc === 'cerrar-panel') { document.querySelectorAll(`#pd-${id} .pd-panel`).forEach((x) => (x.style.display = 'none')); return; }
+    if (acc === 'disc-si') {
+      const casilla = document.getElementById(`pd-tn-${id}`);
+      return accion(`/pendientes/${id}/discontinuar`, { persona, ocultar_tn: !!casilla?.checked });
+    }
+    if (acc === 'si-disc') {
+      const casilla = document.getElementById(`pd-tn-${id}`);
+      return accion(`/pendientes/${id}/si`, { persona, ocultar_tn: casilla ? casilla.checked : false });
+    }
+    if (acc === 'otra-enviar') {
+      const texto = (document.getElementById(`pd-otra-txt-${id}`)?.value || '').trim();
+      if (!texto) return aviso('Escribí qué pasa antes de enviar');
+      el.textContent = 'Leyendo…';
+      const r = await accion(`/pendientes/${id}/otra`, { persona, texto });
+      if (!r) el.textContent = 'Enviar';
+      return r;
+    }
     if (acc === 'responder') {
       const texto = (document.getElementById(`pd-resp-${id}`)?.value || '').trim();
       if (!texto) return aviso('Escribí la respuesta antes de enviar');
@@ -312,7 +388,9 @@
     if (acc === 'deshacer') {
       const pregunta = el.dataset.tipo === 'carga_lista'
         ? '¿Deshacer la lista entera? Los precios vuelven a como estaban y se sacan los productos nuevos que nadie usó todavía.'
-        : '¿Volver este producto a como estaba antes?';
+        : el.dataset.tipo === 'discontinuar'
+          ? '¿Se vuelve a trabajar este producto? Vuelve a aparecer en los controles y, si se había ocultado en Tienda Nube, se vuelve a mostrar.'
+          : '¿Volver este producto a como estaba antes?';
       if (!confirm(pregunta)) return;
       return accion(`/pendientes/${id}/deshacer`, { persona });
     }

@@ -11,8 +11,16 @@
 //     (PATCH /proveedores/:id), así queda en precio_log y el stock se manda a Tienda Nube.
 //   - tiendanube_vinculo: confirma el vínculo con la ruta de reconciliación que ya existe.
 //   - foto: se sube la foto con la ruta de fotos que ya existe.
+//   - discontinuar: marca el producto como que "ya no se trabaja" (deja de aparecer en los controles)
+//     y, si la persona deja tildada la casilla, oculta su publicación en Tienda Nube (no la borra).
 //   - El resto (preguntas y avisos) solo queda registrado como resuelto, con la respuesta.
 // Desde acá no se borra nada.
+//
+// Además de Sí / No / Después, cada tarjeta tiene respuestas propias según su tipo:
+//   - "Ya no se trabaja" (POST /pendientes/:id/discontinuar): se confirma en la misma tarjeta.
+//   - En un vínculo con Tienda Nube: "Es otro producto" y "No está en Tienda Nube" (POST /no con motivo).
+//   - "Otra cosa" (POST /pendientes/:id/otra): texto libre que lee el asistente (chat.js). Queda en el
+//     Historial y, si implica un cambio, el asistente deja una tarjeta nueva para confirmar.
 //
 // Todas las rutas piden la clave de admin (header x-admin-key, la misma IG_ADMIN_KEY del Estudio),
 // salvo /pendientes/tab.js, que es solo el código de la pestaña.
@@ -27,8 +35,14 @@ const HORA_CONTROL = 20.5;            // 20:30, después del cierre
 const MAX_ABIERTOS_POR_TIPO = { tiendanube_vinculo: 5, foto: 10, venta_doble: 5 };
 const NO_REPETIR_DIAS = 30;           // un aviso ya resuelto no vuelve a aparecer en este plazo
 
-const TIPOS = ['costos_fijos', 'tiendanube_vinculo', 'venta_doble', 'foto', 'cambio_producto', 'pregunta', 'aviso'];
-const TIPOS_DEL_AGENTE = ['cambio_producto', 'pregunta', 'aviso'];
+const TIPOS = ['costos_fijos', 'tiendanube_vinculo', 'venta_doble', 'foto', 'cambio_producto', 'discontinuar', 'pregunta', 'aviso'];
+const TIPOS_DEL_AGENTE = ['cambio_producto', 'discontinuar', 'pregunta', 'aviso'];
+// Tarjetas de un producto donde se puede contestar "Ya no se trabaja"
+const TIPOS_CON_DISCONTINUAR = ['tiendanube_vinculo', 'foto', 'cambio_producto', 'pregunta', 'aviso'];
+// Respuestas propias del "No", según el tipo de tarjeta
+const RESPUESTAS_NO = {
+  tiendanube_vinculo: { otro: 'Es otro producto', no_en_tn: 'No está en Tienda Nube' },
+};
 
 // Campos de producto que el agente puede proponer cambiar (y que la pestaña puede aplicar)
 const CAMPOS_PERMITIDOS = {
@@ -90,7 +104,7 @@ function validarCampos(campos) {
   return { campos: limpios };
 }
 
-module.exports = function registrarPendientes(app, sb, { puerto } = {}) {
+module.exports = function registrarPendientes(app, sb, { puerto, tn } = {}) {
   const subida = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 
   const requiereClave = (req, res, next) => {
@@ -185,16 +199,33 @@ module.exports = function registrarPendientes(app, sb, { puerto } = {}) {
         select: 'id,proveedor_id,tiendanube_product_id,tiendanube_nombre,proveedor_nombre,confianza,tiendanube_data',
         filter: 'estado=eq.pendiente', order: 'confianza.desc', limit: 200,
       }) || [];
+      // Se saltean: productos que ya no se trabajan, productos que ya están vinculados a esa misma
+      // publicación, y productos que ya tienen una tarjeta de vínculo abierta
+      const idsProv = [...new Set(matches.map((m) => m.proveedor_id).filter(Boolean))];
+      const provs = idsProv.length ? await sb('GET', 'proveedores', {
+        select: 'id,tiendanube_product_id,discontinuado',
+        filter: `id=in.(${idsProv.map((i) => `"${String(i).replace(/"/g, '')}"`).join(',')})`, limit: idsProv.length,
+      }) || [] : [];
+      const provPorId = Object.fromEntries(provs.map((p) => [p.id, p]));
+      const abiertasVinculo = await sb('GET', 'pendientes', {
+        select: 'producto_id', filter: 'tipo=eq.tiendanube_vinculo&estado=in.(pendiente,pospuesto)', limit: 200,
+      }) || [];
+      const pares = new Set(abiertasVinculo.map((a) => a.producto_id)); // una tarjeta abierta por producto
       for (const m of matches) {
         if (lugar <= 0) break;
+        const prov = provPorId[m.proveedor_id];
+        if (!prov || prov.discontinuado) continue;
+        if (prov.tiendanube_product_id && Number(prov.tiendanube_product_id) === Number(m.tiendanube_product_id)) continue;
+        const par = m.proveedor_id;
+        if (pares.has(par)) continue;
         const fotoTn = m.tiendanube_data?.images?.[0]?.src || null;
         if (await crear({
           tipo: 'tiendanube_vinculo', clave_unica: `tn_match:${m.id}`,
           titulo: '¿Son el mismo producto?',
           detalle: `En la app: "${m.proveedor_nombre}". En Tienda Nube: "${m.tiendanube_nombre}".`,
           producto_id: m.proveedor_id, imagen_url: fotoTn,
-          ref: { match_id: m.id, confianza: m.confianza },
-        }, claves)) { creados.tiendanube_vinculo++; lugar--; }
+          ref: { match_id: m.id, confianza: m.confianza, tiendanube_product_id: m.tiendanube_product_id },
+        }, claves)) { creados.tiendanube_vinculo++; lugar--; pares.add(par); }
       }
     }
 
@@ -224,7 +255,7 @@ module.exports = function registrarPendientes(app, sb, { puerto } = {}) {
     if (lugar > 0 && !fotoReciente) {
       const sinFoto = await sb('GET', 'proveedores', {
         select: 'id,nombre,proveedor,stock,imagenes',
-        filter: 'stock=gt.0&tiendanube_product_id=is.null', order: 'stock.desc', limit: 2000,
+        filter: 'stock=gt.0&tiendanube_product_id=is.null&discontinuado=is.false', order: 'stock.desc', limit: 2000,
       }) || [];
       for (const p of sinFoto) {
         if (lugar <= 0) break;
@@ -272,14 +303,85 @@ module.exports = function registrarPendientes(app, sb, { puerto } = {}) {
     const ids = [...new Set(lista.map((p) => p.producto_id).filter(Boolean))];
     if (!ids.length) return lista;
     const prods = await sb('GET', 'proveedores', {
-      select: 'id,nombre,imagenes,precio_venta,stock',
+      select: 'id,nombre,imagenes,precio_venta,stock,tiendanube_product_id,discontinuado',
       filter: `id=in.(${ids.map((i) => `"${String(i).replace(/"/g, '')}"`).join(',')})`, limit: ids.length,
     }) || [];
     const porId = Object.fromEntries(prods.map((p) => [p.id, p]));
     return lista.map((p) => {
       const prod = porId[p.producto_id];
-      return { ...p, producto: prod ? { nombre: prod.nombre, foto: primeraFoto(prod.imagenes), precio_venta: prod.precio_venta, stock: prod.stock } : null };
+      return {
+        ...p,
+        producto: prod ? {
+          nombre: prod.nombre, foto: primeraFoto(prod.imagenes), precio_venta: prod.precio_venta, stock: prod.stock,
+          en_tienda_nube: !!prod.tiendanube_product_id, discontinuado: !!prod.discontinuado,
+        } : null,
+      };
     });
+  }
+
+  // ── "YA NO SE TRABAJA" ────────────────────────────────────────────────────
+  // Publicaciones de Tienda Nube que se ocultarían: la vinculada al producto y, en una tarjeta de
+  // vínculo, la publicación que se está comparando.
+  async function publicacionesDe(p, prod) {
+    const ids = new Set();
+    if (prod.tiendanube_product_id) ids.add(Number(prod.tiendanube_product_id));
+    if (p?.tipo === 'tiendanube_vinculo' && p.ref?.match_id) {
+      const m = (await sb('GET', 'tiendanube_matches_pendientes', { select: 'tiendanube_product_id', filter: `id=eq.${encodeURIComponent(p.ref.match_id)}` }))?.[0];
+      if (m?.tiendanube_product_id) ids.add(Number(m.tiendanube_product_id));
+    }
+    return [...ids].filter((x) => Number.isFinite(x) && x > 0);
+  }
+
+  // Marca el producto como discontinuado y, si se pidió, oculta sus publicaciones (published: false).
+  // Devuelve lo necesario para deshacer: qué publicaciones ocultó este paso y cuáles ya estaban ocultas.
+  async function discontinuarProducto(prod, tnIds, ocultarTn) {
+    await sb('PATCH', `proveedores?id=eq.${encodeURIComponent(prod.id)}`, {
+      body: { discontinuado: true, discontinuado_at: new Date().toISOString() }, prefer: 'return=minimal',
+    });
+    const antes = { discontinuado: false, ocultadas: [], ya_ocultas: [] };
+    const errores = [];
+    if (ocultarTn && tnIds.length) {
+      if (!tn) errores.push('el servidor no tiene acceso a Tienda Nube');
+      else {
+        for (const id of tnIds) {
+          try {
+            const t = await tn('GET', `/products/${id}`);
+            if (t && t.published === false) antes.ya_ocultas.push(id);
+            else { await tn('PUT', `/products/${id}`, { published: false }); antes.ocultadas.push(id); }
+          } catch (e) {
+            if (/: 404 /.test(e.message)) continue; // la publicación ya no existe
+            errores.push(e.message);
+          }
+        }
+      }
+    }
+    return { antes, errores };
+  }
+
+  function respuestaDiscontinuar(antes, errores, ocultarTn, tnIds) {
+    if (errores.length) return 'Ya no se trabaja. No se pudo ocultar en Tienda Nube';
+    if (antes.ocultadas.length) return 'Ya no se trabaja. Se ocultó en Tienda Nube';
+    if (antes.ya_ocultas.length) return 'Ya no se trabaja. En Tienda Nube ya estaba oculto';
+    if (tnIds.length && !ocultarTn) return 'Ya no se trabaja. Sigue visible en Tienda Nube';
+    return 'Ya no se trabaja';
+  }
+
+  // Cierra las otras tarjetas abiertas de un producto que ya no se trabaja
+  async function cerrarTarjetasDelProducto(productoId, excepto, persona) {
+    const abiertas = await sb('GET', 'pendientes', {
+      select: 'id,tipo,ref', filter: `producto_id=eq.${encodeURIComponent(productoId)}&estado=in.(pendiente,pospuesto)`, limit: 50,
+    }) || [];
+    for (const a of abiertas) {
+      if (excepto.includes(a.id)) continue;
+      if (a.tipo === 'tiendanube_vinculo' && a.ref?.match_id) {
+        await interno('POST', `/api/tiendanube/pendientes/${encodeURIComponent(a.ref.match_id)}/rechazar`).catch(() => {});
+      }
+      await actualizar(a.id, { estado: 'resuelto', respuesta: 'Ya no se trabaja este producto', resuelto_por: persona, resuelto_at: new Date().toISOString(), posponer_hasta: null });
+    }
+  }
+
+  async function productoParaDiscontinuar(id) {
+    return (await sb('GET', 'proveedores', { select: 'id,nombre,tiendanube_product_id,discontinuado', filter: `id=eq.${encodeURIComponent(id)}` }))?.[0] || null;
   }
 
   // ── RUTAS ────────────────────────────────────────────────────────────────
@@ -336,6 +438,12 @@ module.exports = function registrarPendientes(app, sb, { puerto } = {}) {
         if (v.error) return err(res, v.error, 400);
         nuevo.producto_id = prod.id;
         nuevo.cambio = { campos: v.campos };
+      } else if (tipo === 'discontinuar') {
+        if (!producto_id) return err(res, 'Para proponer que un producto ya no se trabaja hace falta producto_id', 400);
+        const prod = await productoParaDiscontinuar(producto_id);
+        if (!prod) return err(res, 'No existe ese producto', 404);
+        if (prod.discontinuado) return err(res, 'Ese producto ya está marcado como que no se trabaja', 409);
+        nuevo.producto_id = prod.id;
       } else if (producto_id) {
         nuevo.producto_id = String(producto_id);
       }
@@ -374,6 +482,22 @@ module.exports = function registrarPendientes(app, sb, { puerto } = {}) {
         return ok(res, { estado: 'aplicado' });
       }
 
+      if (p.tipo === 'discontinuar') {
+        // Propuesta del asistente: con el Sí se marca el producto y, si queda tildado, se oculta en Tienda Nube
+        const prod = await productoParaDiscontinuar(p.producto_id);
+        if (!prod) { await actualizar(p.id, { ...cierre, estado: 'error', error: 'El producto ya no existe' }); return err(res, 'El producto ya no existe', 404); }
+        if (prod.discontinuado) { await actualizar(p.id, { ...cierre, estado: 'resuelto', respuesta: 'Ya estaba marcado como que no se trabaja' }); return ok(res, { estado: 'resuelto' }); }
+        const ocultarTn = req.body?.ocultar_tn !== false;
+        const tnIds = await publicacionesDe(p, prod);
+        const { antes, errores } = await discontinuarProducto(prod, tnIds, ocultarTn);
+        await actualizar(p.id, {
+          ...cierre, estado: 'aplicado', valor_actual: antes,
+          respuesta: respuestaDiscontinuar(antes, errores, ocultarTn, tnIds), error: errores.length ? errores.join(' · ').slice(0, 500) : null,
+        });
+        await cerrarTarjetasDelProducto(prod.id, [p.id], persona);
+        return ok(res, { estado: 'aplicado', ocultadas: antes.ocultadas.length, error_tn: errores.length ? 'No se pudo ocultar en Tienda Nube' : null });
+      }
+
       if (p.tipo === 'foto') return err(res, 'Para este pendiente hay que subir la foto', 400);
 
       const respuesta = p.tipo === 'venta_doble' ? 'Sí, está repetida' : 'Sí';
@@ -392,7 +516,8 @@ module.exports = function registrarPendientes(app, sb, { puerto } = {}) {
       if (p.tipo === 'tiendanube_vinculo' && p.ref?.match_id) {
         await interno('POST', `/api/tiendanube/pendientes/${encodeURIComponent(p.ref.match_id)}/rechazar`);
       }
-      const respuesta = p.tipo === 'venta_doble' ? 'No, son dos ventas distintas' : p.tipo === 'tiendanube_vinculo' ? 'No, son distintos' : 'No';
+      const propia = RESPUESTAS_NO[p.tipo]?.[req.body?.motivo];
+      const respuesta = propia || (p.tipo === 'venta_doble' ? 'No, son dos ventas distintas' : p.tipo === 'tiendanube_vinculo' ? 'Es otro producto' : 'No');
       await actualizar(p.id, { estado: 'rechazado', respuesta, resuelto_por: persona, resuelto_at: new Date().toISOString(), posponer_hasta: null });
       ok(res, { estado: 'rechazado' });
     } catch (e) { err(res, e.message); }
@@ -424,6 +549,90 @@ module.exports = function registrarPendientes(app, sb, { puerto } = {}) {
     } catch (e) { err(res, e.message); }
   });
 
+  // "Ya no se trabaja", desde cualquier tarjeta de un producto. Se confirma en la misma tarjeta (ese es
+  // el Sí); con ocultar_tn se oculta también su publicación en Tienda Nube. Queda en el Historial como
+  // una fila "Ya no se trabaja" que se puede deshacer.
+  app.post('/pendientes/:id/discontinuar', requiereClave, async (req, res) => {
+    try {
+      const persona = String(req.body?.persona || '').slice(0, 60) || null;
+      const p = await buscar(req.params.id);
+      if (!p) return err(res, 'No encontré ese pendiente', 404);
+      if (!['pendiente', 'pospuesto'].includes(p.estado)) return err(res, 'Este pendiente ya se resolvió', 409);
+      if (!TIPOS_CON_DISCONTINUAR.includes(p.tipo) || !p.producto_id) return err(res, 'Esta tarjeta no es de un producto', 400);
+      const prod = await productoParaDiscontinuar(p.producto_id);
+      if (!prod) return err(res, 'El producto ya no existe', 404);
+      const ahora = new Date().toISOString();
+      if (prod.discontinuado) {
+        await actualizar(p.id, { estado: 'resuelto', respuesta: 'Ya no se trabaja este producto', resuelto_por: persona, resuelto_at: ahora, posponer_hasta: null });
+        return ok(res, { estado: 'resuelto' });
+      }
+      const ocultarTn = req.body?.ocultar_tn === true;
+      const tnIds = await publicacionesDe(p, prod);
+      const { antes, errores } = await discontinuarProducto(prod, tnIds, ocultarTn);
+      if (p.tipo === 'tiendanube_vinculo' && p.ref?.match_id) {
+        // El vínculo queda descartado para que no vuelva a preguntarse
+        await interno('POST', `/api/tiendanube/pendientes/${encodeURIComponent(p.ref.match_id)}/rechazar`).catch((e) => errores.push(e.message));
+      }
+      const respuesta = respuestaDiscontinuar(antes, errores, ocultarTn, tnIds);
+      await actualizar(p.id, { estado: 'resuelto', respuesta, resuelto_por: persona, resuelto_at: ahora, posponer_hasta: null });
+      await sb('POST', 'pendientes', {
+        body: {
+          tipo: 'discontinuar', origen: 'persona', titulo: `Ya no se trabaja: ${String(prod.nombre || '').slice(0, 150)}`,
+          detalle: `Respondido en la tarjeta "${String(p.titulo || '').slice(0, 150)}".`,
+          producto_id: prod.id, estado: 'aplicado', valor_actual: antes, respuesta,
+          error: errores.length ? errores.join(' · ').slice(0, 500) : null,
+          ref: { desde_pendiente: p.id }, resuelto_por: persona, resuelto_at: ahora,
+        },
+        prefer: 'return=minimal',
+      });
+      await cerrarTarjetasDelProducto(prod.id, [p.id], persona);
+      ok(res, { estado: 'resuelto', ocultadas: antes.ocultadas.length, error_tn: errores.length ? 'No se pudo ocultar en Tienda Nube' : null });
+    } catch (e) { err(res, e.message); }
+  });
+
+  // "Otra cosa": texto libre. Lo lee el asistente (chat.js, app.locals.leerOtraCosa): lo anota y, si
+  // implica un cambio, deja una tarjeta nueva para confirmar. Si el asistente no puede leerlo ahora,
+  // el texto queda anotado en la tarjeta y la tarjeta sigue abierta.
+  app.post('/pendientes/:id/otra', requiereClave, async (req, res) => {
+    try {
+      const persona = String(req.body?.persona || '').slice(0, 60) || null;
+      const texto = String(req.body?.texto || '').trim().slice(0, 1000);
+      if (!texto) return err(res, 'Escribí qué pasa antes de enviar', 400);
+      const p = await buscar(req.params.id);
+      if (!p) return err(res, 'No encontré ese pendiente', 404);
+      if (!['pendiente', 'pospuesto'].includes(p.estado)) return err(res, 'Este pendiente ya se resolvió', 409);
+      const ahora = new Date().toISOString();
+      let lectura = null;
+      let problema = null;
+      if (typeof app.locals.leerOtraCosa === 'function') {
+        try {
+          const [conProd] = await conProducto([p]);
+          lectura = await app.locals.leerOtraCosa({ pendiente: conProd, texto, persona });
+        } catch (e) {
+          problema = e.message;
+          console.error(`[pendientes] no se pudo leer "Otra cosa" de ${p.id}: ${e.message}`);
+        }
+      } else problema = 'el asistente no está disponible';
+
+      const nota = { persona, texto, at: ahora, ...(lectura?.nota ? { nota: lectura.nota } : {}) };
+      const ref = { ...(p.ref || {}), notas: [...((p.ref && p.ref.notas) || []), nota].slice(-10) };
+      if (!lectura || lectura.dejar_abierta) {
+        await actualizar(p.id, { ref });
+        return ok(res, {
+          estado: p.estado, tarjetas_nuevas: lectura?.tarjetas_nuevas || 0,
+          mensaje: lectura ? (lectura.nota || 'Lo anoté. La tarjeta sigue para responder.') : 'Lo anoté en la tarjeta. Ahora no pude leerlo con el asistente, así que la tarjeta sigue para responder.',
+          problema,
+        });
+      }
+      const respuesta = `Otra cosa: "${texto}"${lectura.nota ? ` · ${lectura.nota}` : ''}`.slice(0, 2000);
+      await actualizar(p.id, { estado: 'resuelto', respuesta, ref, resuelto_por: persona, resuelto_at: ahora, posponer_hasta: null });
+      ok(res, {
+        estado: 'resuelto', tarjetas_nuevas: lectura.tarjetas_nuevas || 0,
+        mensaje: lectura.tarjetas_nuevas ? 'Listo. Te dejé una tarjeta nueva para confirmar el cambio.' : (lectura.nota || 'Listo, quedó anotado en el Historial.'),
+      });
+    } catch (e) { err(res, e.message); }
+  });
+
   // Subir la foto que pide un pendiente de tipo "foto"
   app.post('/pendientes/:id/foto', requiereClave, subida.array('fotos', 5), async (req, res) => {
     try {
@@ -452,6 +661,19 @@ module.exports = function registrarPendientes(app, sb, { puerto } = {}) {
         const r = await app.locals.deshacerCargaLista(p.id, persona);
         if (r.error) return err(res, r.error, r.status);
         return ok(res, { estado: 'deshecho', respuesta: r.respuesta });
+      }
+      if (p.tipo === 'discontinuar') {
+        // Vuelve a trabajarse: se desmarca y se vuelven a mostrar solo las publicaciones que ocultó este paso
+        if (p.estado !== 'aplicado') return err(res, 'Esto ya se deshizo o no se llegó a aplicar', 400);
+        await sb('PATCH', `proveedores?id=eq.${encodeURIComponent(p.producto_id)}`, { body: { discontinuado: false, discontinuado_at: null }, prefer: 'return=minimal' });
+        const errores = [];
+        for (const id of (p.valor_actual?.ocultadas || [])) {
+          try { if (tn) await tn('PUT', `/products/${id}`, { published: true }); }
+          catch (e) { if (!/: 404 /.test(e.message)) errores.push(e.message); }
+        }
+        const respuesta = `Deshecho por ${persona || 'alguien'}: se vuelve a trabajar${(p.valor_actual?.ocultadas || []).length ? (errores.length ? '. No se pudo volver a mostrar en Tienda Nube' : ' y se volvió a mostrar en Tienda Nube') : ''}`;
+        await actualizar(p.id, { estado: 'deshecho', respuesta, error: errores.length ? errores.join(' · ').slice(0, 500) : p.error || null });
+        return ok(res, { estado: 'deshecho', error_tn: errores.length ? 'No se pudo volver a mostrar en Tienda Nube' : null });
       }
       if (p.tipo !== 'cambio_producto' || p.estado !== 'aplicado' || !p.valor_actual) return err(res, 'Solo se pueden deshacer cambios de producto ya aplicados', 400);
       const previo = {};
